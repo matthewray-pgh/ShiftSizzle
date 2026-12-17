@@ -1,4 +1,4 @@
-import { DAYS } from "./AppState";
+import { buildShiftDefs, DAYS } from "./AppState";
 
 // Business-type starter templates (§ schedule fast-start). Each one is a
 // compact definition — shift labels + optional times, the roles that matter,
@@ -200,6 +200,23 @@ export const buildTemplateRoleCoverage = (coverage = {}, operatingHours = {}) =>
     ])
   );
 
+// { role: { "<shift name>": n } } -> { role: { "<shift id>": n } }, dropping
+// names that aren't in `shiftDefs`.
+export const coverageByShiftId = (coverage = {}, shiftDefs = []) => {
+  const idByName = new Map(shiftDefs.map((shiftDef) => [shiftDef.name, shiftDef.id]));
+
+  return Object.fromEntries(
+    Object.entries(coverage).map(([role, byName]) => [
+      role,
+      Object.fromEntries(
+        Object.entries(byName ?? {})
+          .filter(([name]) => idByName.has(name))
+          .map(([name, count]) => [idByName.get(name), count])
+      ),
+    ])
+  );
+};
+
 // The full settings payload for a `UPDATE_SETTINGS` dispatch. `weekStartsOn`
 // is only filled when the org hasn't picked one yet, so re-applying a
 // template never silently moves an established week boundary. Pass
@@ -213,13 +230,22 @@ export const settingsFromTemplate = (templateId, { currentSettings = {}, weekSta
   }
 
   const operatingHours = buildTemplateOperatingHours(def.hours);
+  // Templates are written with shift names; settings use ids. A shift the
+  // business already has under the same name keeps its id.
+  const shiftDefs = buildShiftDefs(
+    def.shiftTypes.map((name) => ({
+      name,
+      start: def.shiftTimes?.[name]?.startTime ?? "",
+      end: def.shiftTimes?.[name]?.endTime ?? "",
+    })),
+    currentSettings.shiftDefs,
+  );
 
   return {
-    shiftTypes: [...def.shiftTypes],
-    shiftTimes: def.shiftTimes ? JSON.parse(JSON.stringify(def.shiftTimes)) : {},
+    shiftDefs,
     teamRoles: [...def.teamRoles],
     operatingHours,
-    roleCoverage: buildTemplateRoleCoverage(def.coverage, operatingHours),
+    roleCoverage: buildTemplateRoleCoverage(coverageByShiftId(def.coverage, shiftDefs), operatingHours),
     weekStartsOn: weekStartsOn || currentSettings.weekStartsOn || "Monday",
   };
 };

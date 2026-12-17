@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { shiftDefsFromNames } from '../../test/fakeSupabaseClient';
 import { CoverageHeatmap } from './CoverageHeatmap';
 
 const settings = {
-  shiftTypes: ['Open', 'Close'],
-  shiftTimes: { Open: { startTime: '06:00', endTime: '11:00' } },
+  shiftDefs: shiftDefsFromNames(['Open', 'Close'], { Open: { startTime: '06:00', endTime: '11:00' } }),
 };
 
 const operatingHours = Object.fromEntries(
@@ -23,7 +23,7 @@ const renderHeatmap = (props = {}) => {
   render(
     <CoverageHeatmap
       settings={settings}
-      shiftTypes={settings.shiftTypes}
+      shiftTypes={['Open', 'Close']}
       roles={['Barista', 'Shift Lead']}
       operatingHours={operatingHours}
       coverage={coverage}

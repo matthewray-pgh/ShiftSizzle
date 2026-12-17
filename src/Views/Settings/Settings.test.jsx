@@ -57,6 +57,50 @@ describe('Settings view', () => {
     expect(screen.getByLabelText('Open Monday start time')).toHaveValue('');
   });
 
+  it('renames a shift in place, keeping its id', async () => {
+    await renderView(Settings);
+
+    const [firstName] = screen.getAllByLabelText('Shift name');
+    fireEvent.change(firstName, { target: { value: 'Breakfast' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(screen.getByText('All changes saved')).toBeInTheDocument();
+    expect(screen.getAllByLabelText('Shift name')[0]).toHaveValue('Breakfast');
+
+    await vi.waitFor(() =>
+      expect(supabase.__tables.locations[0].shift_defs[0]).toMatchObject({ id: 'Open', name: 'Breakfast' }));
+  });
+
+  it('will not save a shift with no name or a name another shift has', async () => {
+    await renderView(Settings);
+
+    const [openName, midName] = screen.getAllByLabelText('Shift name');
+
+    fireEvent.change(openName, { target: { value: '   ' } });
+    expect(screen.getByText('Give this shift a name.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    fireEvent.change(openName, { target: { value: 'Mid' } });
+    expect(screen.getAllByText('Another shift already has this name.').length).toBe(2);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    fireEvent.change(midName, { target: { value: 'Swing' } });
+    expect(screen.queryByText('Another shift already has this name.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it('lets a shift have a start time and no end time', async () => {
+    await renderView(Settings);
+
+    expect(screen.getAllByLabelText('End (optional)')[0]).toHaveValue('');
+    fireEvent.change(screen.getAllByLabelText('Start')[0], { target: { value: '07:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(screen.getByText('All changes saved')).toBeInTheDocument();
+    expect(screen.getAllByLabelText('Start')[0]).toHaveValue('07:00');
+    expect(screen.getAllByLabelText('End (optional)')[0]).toHaveValue('');
+  });
+
   it('saves every dirty section in one action and shows a single confirmation', async () => {
     await renderView(Settings);
 

@@ -1,5 +1,5 @@
-import { DAYS } from "./AppState";
-import { buildTemplateRoleCoverage } from "./setupTemplates";
+import { buildShiftDefs, DAYS } from "./AppState";
+import { buildTemplateRoleCoverage, coverageByShiftId } from "./setupTemplates";
 
 // Returned as `error` only when the Edge Function isn't deployed (a 404 from
 // the functions gateway) — callers use this to fall back to the built-in
@@ -73,17 +73,17 @@ export const aiSetupToSettingsPayload = (setup, currentSettings = {}) => {
   }
 
   const shiftTypeDefs = (setup.shift_types ?? []).filter((entry) => entry && typeof entry.label === "string" && entry.label.trim());
-  const shiftTypes = [...new Set(shiftTypeDefs.map((entry) => entry.label.trim()))];
+  const shiftNames = [...new Set(shiftTypeDefs.map((entry) => entry.label.trim()))];
 
-  if (shiftTypes.length === 0) {
+  if (shiftNames.length === 0) {
     return null;
   }
 
-  const shiftTimes = Object.fromEntries(
-    shiftTypeDefs.map((entry) => [
-      entry.label.trim(),
-      { startTime: cleanTime(entry.start_time), endTime: cleanTime(entry.end_time) },
-    ])
+  // The assistant speaks in shift names; a name the business already has
+  // keeps its id.
+  const shiftDefs = buildShiftDefs(
+    shiftTypeDefs.map((entry) => ({ name: entry.label, start: cleanTime(entry.start_time), end: cleanTime(entry.end_time) })),
+    currentSettings.shiftDefs,
   );
 
   const teamRoles = [...new Set((setup.team_roles ?? []).map((role) => `${role}`.trim()).filter(Boolean))];
@@ -112,7 +112,7 @@ export const aiSetupToSettingsPayload = (setup, currentSettings = {}) => {
   const coverageByRole = {};
 
   (setup.coverage ?? []).forEach((entry) => {
-    if (!entry || !teamRoles.includes(entry.role) || !shiftTypes.includes(entry.shift_label)) {
+    if (!entry || !teamRoles.includes(entry.role) || !shiftNames.includes(entry.shift_label)) {
       return;
     }
 
@@ -120,13 +120,13 @@ export const aiSetupToSettingsPayload = (setup, currentSettings = {}) => {
     coverageByRole[entry.role][entry.shift_label] = Math.max(0, Number(entry.count) || 0);
   });
 
-  const roleCoverage = buildTemplateRoleCoverage(coverageByRole, operatingHours);
+  const roleCoverage = buildTemplateRoleCoverage(coverageByShiftId(coverageByRole, shiftDefs), operatingHours);
 
   const weekStartsOn = DAYS.includes(setup.week_starts_on)
     ? setup.week_starts_on
     : currentSettings.weekStartsOn || "Monday";
 
-  return { shiftTypes, shiftTimes, teamRoles, operatingHours, roleCoverage, weekStartsOn };
+  return { shiftDefs, teamRoles, operatingHours, roleCoverage, weekStartsOn };
 };
 
 // Calls the setup-assistant Edge Function and returns a ready-to-dispatch
@@ -156,14 +156,15 @@ export const requestAiSetup = async (supabase, description, currentSettings = {}
 // Re-weights a picked template's staffing for a specific location without
 // touching its roles/shifts/hours. Wraps setup-assistant (so no extra
 // function to deploy): it asks for a fresh setup constrained to the
-// template's roles and shift labels, then keeps only the per-(role, shift)
-// headcounts. Returns `{ ok, coverageByRole: { [role]: { [shift]: n } },
+// template's roles and shift names, then keeps only the per-(role, shift)
+// headcounts. Returns `{ ok, coverageByRole: { [role]: { [shiftId]: n } },
 // summary }` or `{ error }` (AI_UNAVAILABLE when the function isn't there).
-export const requestTunedCoverage = async (supabase, { templateLabel, roles, shiftTypes, note, currentSettings = {} }) => {
+export const requestTunedCoverage = async (supabase, { templateLabel, roles, shiftDefs = [], note, currentSettings = {} }) => {
+  const shiftNames = shiftDefs.map((shiftDef) => shiftDef.name);
   const description = [
     `${templateLabel}.`,
     `Keep exactly these roles: ${roles.join(", ")}.`,
-    `Keep exactly these shift labels: ${shiftTypes.join(", ")}.`,
+    `Keep exactly these shift labels: ${shiftNames.join(", ")}.`,
     "Do not add or rename roles or shifts.",
     `Adjust only the per-role, per-shift headcounts to fit this location: ${note}`,
   ].join(" ");
@@ -177,7 +178,7 @@ export const requestTunedCoverage = async (supabase, { templateLabel, roles, shi
   const coverageByRole = {};
 
   (result.raw?.coverage ?? []).forEach((entry) => {
-    if (!entry || !roles.includes(entry.role) || !shiftTypes.includes(entry.shift_label)) {
+    if (!entry || !roles.includes(entry.role) || !shiftNames.includes(entry.shift_label)) {
       return;
     }
 
@@ -189,23 +190,27 @@ export const requestTunedCoverage = async (supabase, { templateLabel, roles, shi
     return { error: "The staffing adjustment came back empty — using the template's numbers." };
   }
 
-  return { ok: true, coverageByRole, summary: result.summary };
+  return { ok: true, coverageByRole: coverageByShiftId(coverageByRole, shiftDefs), summary: result.summary };
 };
 
 // Calls the build-schedule Edge Function for one role. Returns
 // `{ ok, assignments: [{ employeeId, day, shift }], notes }` or `{ error }`.
+// The function works in shift names (the request carries names; see
+// Scheduler's buildAiRequestForRole), so each pick's shift is turned back
+// into an id with `shiftDefs`. A name that isn't one of them is dropped.
 // The caller still re-validates every pick before applying it.
-export const requestAiSchedule = async (supabase, requestBody) => {
+export const requestAiSchedule = async (supabase, requestBody, { shiftDefs = [] } = {}) => {
   const { data, error } = await invokeAi(supabase, "build-schedule", requestBody, "Schedule generation failed. Try again.");
 
   if (error) {
     return { error };
   }
 
+  const idByName = new Map(shiftDefs.map((shiftDef) => [shiftDef.name, shiftDef.id]));
   const draft = data.draft ?? {};
   const assignments = (draft.assignments ?? [])
-    .filter((entry) => entry && entry.employee_id && entry.day && entry.shift)
-    .map((entry) => ({ employeeId: entry.employee_id, day: entry.day, shift: entry.shift }));
+    .filter((entry) => entry && entry.employee_id && entry.day && idByName.has(entry.shift))
+    .map((entry) => ({ employeeId: entry.employee_id, day: entry.day, shift: idByName.get(entry.shift) }));
 
   return { ok: true, assignments, notes: typeof draft.notes === "string" ? draft.notes : "" };
 };

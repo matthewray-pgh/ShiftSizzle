@@ -8,10 +8,8 @@ const mapOrganizationRowToSettings = (row) => ({
   businessName: row.name,
   locationName: row.location_name,
   publishNotifications: row.publish_notifications,
-  shiftTypes: row.shift_types,
-  // Optional per-label time ranges; `{}` when the org has never set any.
-  shiftTimes: row.shift_times ?? undefined,
-  // The once-entered coverage template: { [role]: { [day]: { [shift]: n } } }.
+  // Shifts live on locations (shift_defs). The coverage template here is a
+  // legacy copy: { [role]: { [day]: { [shiftId]: n } } }.
   roleCoverage: row.role_coverage ?? undefined,
   // `team_roles` is the current column; `additional_team_roles` is only
   // read here so a not-yet-migrated org still hydrates (AppState folds the
@@ -26,8 +24,6 @@ const mapSettingsToOrganizationRow = (settings) => ({
   name: settings.businessName,
   location_name: settings.locationName,
   publish_notifications: settings.publishNotifications,
-  shift_types: settings.shiftTypes,
-  shift_times: settings.shiftTimes ?? {},
   role_coverage: settings.roleCoverage ?? {},
   team_roles: settings.teamRoles,
   week_starts_on: settings.weekStartsOn,
@@ -71,8 +67,8 @@ const mapLocationRowToLocation = (row) => ({
   orgId: row.org_id,
   name: row.name,
   address: row.address,
-  shiftTypes: row.shift_types,
-  shiftTimes: row.shift_times ?? {},
+  // [{ id, name, start, end, byDay? }] — see DEFAULT_SHIFT_DEFS in AppState.
+  shiftDefs: row.shift_defs ?? [],
   teamRoles: row.team_roles,
   weekStartsOn: row.week_starts_on,
   operatingHours: row.operating_hours,
@@ -87,8 +83,7 @@ const mapLocationToLocationRow = (orgId, location) => ({
   org_id: orgId,
   name: location.name,
   address: location.address ?? '',
-  shift_types: location.shiftTypes,
-  shift_times: location.shiftTimes ?? {},
+  shift_defs: location.shiftDefs ?? [],
   team_roles: location.teamRoles,
   week_starts_on: location.weekStartsOn,
   operating_hours: location.operatingHours,
@@ -217,10 +212,38 @@ const fetchEmployeeLocationAccess = async () => {
   }
 };
 
-export const fetchOrgBundle = async (orgId) => {
+// Staff can't read coworkers' employee rows (phone, email, title, weekly
+// limit) — see migration 0011. They read employee_directory instead (name,
+// roles, status, location), plus their own full row from employees, which
+// replaces their directory entry.
+const fetchEmployeeRows = async (orgId, canSeeContacts) => {
+  if (canSeeContacts) {
+    return supabase.from('employees').select('*').eq('org_id', orgId);
+  }
+
+  const [directoryResult, ownResult] = await Promise.all([
+    supabase.from('employee_directory').select('*').eq('org_id', orgId),
+    supabase.from('employees').select('*').eq('org_id', orgId),
+  ]);
+
+  if (directoryResult.error) return directoryResult;
+  if (ownResult.error) return ownResult;
+
+  const fullById = new Map(ownResult.data.map((row) => [row.id, row]));
+
+  return {
+    data: directoryResult.data.map((row) => fullById.get(row.id) ?? { ...row, title: '', contact: '', email: '' }),
+    error: null,
+  };
+};
+
+// `canSeeContacts` is false for staff (see fetchEmployeeRows). Staff also
+// get only their own availability and only published schedules back; the
+// database enforces both.
+export const fetchOrgBundle = async (orgId, { canSeeContacts = true } = {}) => {
   const [orgResult, employeesResult, availabilityResult, scheduleResult, callOuts, locations, employeeLocationAccess] = await Promise.all([
     supabase.from('organizations').select('*').eq('id', orgId).single(),
-    supabase.from('employees').select('*').eq('org_id', orgId),
+    fetchEmployeeRows(orgId, canSeeContacts),
     supabase.from('employee_availability').select('*').eq('org_id', orgId),
     supabase.from('schedule_records').select('*').eq('org_id', orgId),
     fetchCallOuts(orgId),

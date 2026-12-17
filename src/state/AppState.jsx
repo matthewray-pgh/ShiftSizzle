@@ -21,7 +21,22 @@ const AUTOSAVE_DEBOUNCE_MS = 2000;
 const SYNC_DEBOUNCE_MS = 800;
 
 export const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-export const BASE_SHIFT_TYPES = ["Open", "Mid", "Close"];
+// A shift is { id, name, start, end, byDay? }. The id is what every other
+// record stores (availability, coverage, requirements, assignments,
+// call-outs); the name is only for display, so renaming a shift changes how
+// every week reads, past ones included. `start` and `end` are "HH:MM" or ""
+// (the end is optional). `byDay` holds only the days whose times differ,
+// e.g. { Saturday: { start: "17:00", end: "" } }, each field falling back
+// to the usual time when blank.
+//
+// Every location starts with these; the ids match the database default for
+// locations.shift_defs (migration 0011).
+export const DEFAULT_SHIFT_DEFS = Object.freeze([
+  Object.freeze({ id: "sh_open", name: "Open", start: "", end: "" }),
+  Object.freeze({ id: "sh_mid", name: "Mid", start: "", end: "" }),
+  Object.freeze({ id: "sh_close", name: "Close", start: "", end: "" }),
+]);
+const DEFAULT_SHIFT_IDS = Object.freeze(DEFAULT_SHIFT_DEFS.map((def) => def.id));
 
 export const BASE_TEAM_ROLES = Object.freeze({
   MANAGER: "Manager",
@@ -60,58 +75,80 @@ const getUniqueValues = (values = []) => {
   return Array.from(new Set(normalizedValues));
 };
 
-export const getShiftTypes = (settings = {}) => {
-  const configuredShiftTypes = getUniqueValues(settings.shiftTypes);
+const cleanShiftTime = (value) => (typeof value === "string" ? value.trim() : "");
 
-  return configuredShiftTypes.length ? configuredShiftTypes : [...BASE_SHIFT_TYPES];
+export const createShiftId = () => {
+  const random = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+
+  return `sh_${random.replace(/[^a-z0-9]/gi, "").slice(0, 12)}`;
 };
 
-// Optional per-label time ranges. The label stays the identity key
-// everywhere (availability, requirements, assignments); a time is display
-// metadata only. Each entry has a base { startTime, endTime } plus an
-// optional sparse `byDay` map of per-day overrides (a day whose hours differ
-// from the base — e.g. a bar's later weekend "Close"). `byDay` is present
-// only when at least one day is overridden, and only holds the overridden
-// days, each falling back to the base per field. Times for labels that no
-// longer exist are dropped.
-export const normalizeShiftTimes = (shiftTimes = {}, shiftTypes = BASE_SHIFT_TYPES) =>
-  Object.fromEntries(
-    shiftTypes.map((label) => {
-      const entry = shiftTimes?.[label] ?? {};
-      const base = {
-        startTime: typeof entry.startTime === "string" ? entry.startTime : "",
-        endTime: typeof entry.endTime === "string" ? entry.endTime : "",
-      };
-      const byDay = Object.fromEntries(
-        DAYS
-          .map((day) => {
-            const raw = entry.byDay?.[day] ?? {};
+// Cleans a shift list: drops entries with no id or no name, and repeats of
+// an id or a name (the first one wins). An empty list becomes the defaults,
+// so a location always has at least one shift.
+export const normalizeShiftDefs = (shiftDefs = []) => {
+  const seenIds = new Set();
+  const seenNames = new Set();
+  const normalized = (Array.isArray(shiftDefs) ? shiftDefs : []).flatMap((def) => {
+    const id = typeof def?.id === "string" ? def.id.trim() : "";
+    const name = `${def?.name ?? ""}`.trim();
 
-            return [
-              day,
-              {
-                startTime: typeof raw.startTime === "string" ? raw.startTime : "",
-                endTime: typeof raw.endTime === "string" ? raw.endTime : "",
-              },
-            ];
-          })
-          .filter(([, value]) => value.startTime || value.endTime)
-      );
+    if (!id || !name || seenIds.has(id) || seenNames.has(name)) {
+      return [];
+    }
 
-      return [label, Object.keys(byDay).length ? { ...base, byDay } : base];
-    })
-  );
+    seenIds.add(id);
+    seenNames.add(name);
 
-// The time range for one shift, optionally on a specific day: a day override
-// wins per field, otherwise the base time, otherwise empty.
-export const getShiftTime = (settings = {}, label = "", day = "") => {
-  const times = normalizeShiftTimes(settings.shiftTimes, getShiftTypes(settings));
-  const entry = times[label] ?? { startTime: "", endTime: "" };
-  const override = day ? entry.byDay?.[day] : null;
+    const byDay = Object.fromEntries(
+      DAYS
+        .map((day) => [day, { start: cleanShiftTime(def.byDay?.[day]?.start), end: cleanShiftTime(def.byDay?.[day]?.end) }])
+        .filter(([, times]) => times.start || times.end)
+    );
+
+    return [{
+      id,
+      name,
+      start: cleanShiftTime(def.start),
+      end: cleanShiftTime(def.end),
+      ...(Object.keys(byDay).length ? { byDay } : {}),
+    }];
+  });
+
+  return normalized.length ? normalized : DEFAULT_SHIFT_DEFS.map((def) => ({ ...def }));
+};
+
+export const getShiftDefs = (settings = {}) => normalizeShiftDefs(settings.shiftDefs);
+
+// The ids of the current location's shifts, in display order.
+export const getShiftTypes = (settings = {}) => getShiftDefs(settings).map((def) => def.id);
+
+export const getShiftName = (settings = {}, shiftId = "") =>
+  getShiftDefs(settings).find((def) => def.id === shiftId)?.name ?? "Removed shift";
+
+// Builds a shift list from named entries ({ name, start?, end?, byDay? }),
+// reusing the id of any existing shift with the same name so data already
+// keyed by it (availability, coverage) stays attached. Used when a template
+// or the setup assistant replaces the shift list.
+export const buildShiftDefs = (entries = [], existingDefs = []) => {
+  const idByName = new Map(normalizeShiftDefs(existingDefs).map((def) => [def.name, def.id]));
+
+  return normalizeShiftDefs(entries.map((entry) => {
+    const name = `${entry?.name ?? ""}`.trim();
+
+    return { ...entry, name, id: idByName.get(name) ?? createShiftId() };
+  }));
+};
+
+// The time range for one shift, optionally on a specific day: a day's own
+// time wins per field, otherwise the usual time, otherwise empty.
+export const getShiftTime = (settings = {}, shiftId = "", day = "") => {
+  const def = getShiftDefs(settings).find((entry) => entry.id === shiftId);
+  const override = day ? def?.byDay?.[day] : null;
 
   return {
-    startTime: (override && override.startTime) || entry.startTime || "",
-    endTime: (override && override.endTime) || entry.endTime || "",
+    startTime: (override && override.start) || def?.start || "",
+    endTime: (override && override.end) || def?.end || "",
   };
 };
 
@@ -149,12 +186,13 @@ export const formatShiftTimeRange = (shiftTime = {}) => {
   return start || end || "";
 };
 
-// "Mid" or, when a time range is configured, "Mid · 11a–4p". Pass `day` to
-// pick up that day's override time range.
-export const formatShiftLabel = (settings = {}, label = "", day = "") => {
-  const range = formatShiftTimeRange(getShiftTime(settings, label, day));
+// "Mid" or, when a time is set, "Mid · 11a–4p" (or "Mid · 11a" with no end
+// time). Pass `day` to pick up that day's own times.
+export const formatShiftLabel = (settings = {}, shiftId = "", day = "") => {
+  const name = getShiftName(settings, shiftId);
+  const range = formatShiftTimeRange(getShiftTime(settings, shiftId, day));
 
-  return range ? `${label} · ${range}` : label;
+  return range ? `${name} · ${range}` : name;
 };
 
 // The org's configured team-roles list, unioned with any role an employee
@@ -180,12 +218,12 @@ const legacyTeamRoles = (additionalTeamRoles = []) =>
 const DEFAULT_LOCATION_ID = 'default-location';
 
 // A location holds the same operational fields `settings` used to hold
-// directly (shiftTypes/shiftTimes/teamRoles/weekStartsOn/operatingHours/
-// roleCoverage) — normalized the same way, just per-location instead of
+// directly (shiftDefs/teamRoles/weekStartsOn/operatingHours/roleCoverage) — normalized the same way, just per-location instead of
 // per-org. `settings` itself becomes a merged view: account-level fields
 // (businessName, publishNotifications) plus the current location's fields.
 const normalizeLocation = (location = {}) => {
-  const shiftTypes = getShiftTypes(location);
+  const shiftDefs = normalizeShiftDefs(location.shiftDefs);
+  const shiftTypes = shiftDefs.map((def) => def.id);
   const teamRolesConfigured = getUniqueValues(location.teamRoles ?? []);
   const teamRoles = teamRolesConfigured.length ? teamRolesConfigured : [...DEFAULT_TEAM_ROLES];
 
@@ -193,8 +231,7 @@ const normalizeLocation = (location = {}) => {
     id: location.id || DEFAULT_LOCATION_ID,
     name: location.name || 'Main location',
     address: location.address ?? '',
-    shiftTypes,
-    shiftTimes: normalizeShiftTimes(location.shiftTimes, shiftTypes),
+    shiftDefs,
     teamRoles,
     roleCoverage: normalizeRoleCoverage(location.roleCoverage, teamRoles, shiftTypes),
     weekStartsOn: DAYS.includes(location.weekStartsOn) ? location.weekStartsOn : "",
@@ -209,8 +246,7 @@ const normalizeLocation = (location = {}) => {
 const applyLocationToSettings = (settings, location) => ({
   ...settings,
   locationName: location.name,
-  shiftTypes: location.shiftTypes,
-  shiftTimes: location.shiftTimes,
+  shiftDefs: location.shiftDefs,
   teamRoles: location.teamRoles,
   weekStartsOn: location.weekStartsOn,
   operatingHours: location.operatingHours,
@@ -224,8 +260,7 @@ const applyLocationToSettings = (settings, location) => ({
 const applySettingsToLocation = (location, settings) => normalizeLocation({
   ...location,
   name: settings.locationName,
-  shiftTypes: settings.shiftTypes,
-  shiftTimes: settings.shiftTimes,
+  shiftDefs: settings.shiftDefs,
   teamRoles: settings.teamRoles,
   weekStartsOn: settings.weekStartsOn,
   operatingHours: settings.operatingHours,
@@ -255,10 +290,10 @@ export const getLocationSchedules = (state) => {
   return state.schedules.filter((entry) => entry.locationId === state.currentLocationId);
 };
 
-const createAvailability = (allowedShifts = BASE_SHIFT_TYPES) =>
+const createAvailability = (allowedShifts = DEFAULT_SHIFT_IDS) =>
   Object.fromEntries(DAYS.map((day) => [day, [...allowedShifts]]));
 
-const createEmptyRequirements = (shiftTypes = BASE_SHIFT_TYPES) =>
+const createEmptyRequirements = (shiftTypes = DEFAULT_SHIFT_IDS) =>
   Object.fromEntries(
     DAYS.map((day) => [
       day,
@@ -359,7 +394,7 @@ const inferWeekStartsOn = (settings = {}, schedule = {}) => {
   return startDate ? DAYS[startDate.getDay()] : "";
 };
 
-const normalizeAvailability = (availability = {}, shiftTypes = BASE_SHIFT_TYPES) =>
+const normalizeAvailability = (availability = {}, shiftTypes = DEFAULT_SHIFT_IDS) =>
   Object.fromEntries(
     DAYS.map((day) => {
       const currentAvailability = availability?.[day];
@@ -374,7 +409,7 @@ const normalizeAvailability = (availability = {}, shiftTypes = BASE_SHIFT_TYPES)
 
 const normalizeRequirements = (
   requirements = {},
-  shiftTypes = BASE_SHIFT_TYPES,
+  shiftTypes = DEFAULT_SHIFT_IDS,
   operatingHours = normalizeOperatingHours()
 ) =>
   Object.fromEntries(
@@ -393,7 +428,7 @@ const normalizeRequirements = (
 // given day + shift needs, entered once in Settings. Unlike weekly
 // requirements it is NOT zeroed for closed days — reopening a day should
 // restore the manager's intent — and it carries no per-week state.
-const normalizeCoverageGrid = (grid = {}, shiftTypes = BASE_SHIFT_TYPES) =>
+const normalizeCoverageGrid = (grid = {}, shiftTypes = DEFAULT_SHIFT_IDS) =>
   Object.fromEntries(
     DAYS.map((day) => [
       day,
@@ -406,7 +441,7 @@ const normalizeCoverageGrid = (grid = {}, shiftTypes = BASE_SHIFT_TYPES) =>
 export const normalizeRoleCoverage = (
   roleCoverage = {},
   teamRoles = [],
-  shiftTypes = BASE_SHIFT_TYPES
+  shiftTypes = DEFAULT_SHIFT_IDS
 ) =>
   Object.fromEntries(
     teamRoles.map((role) => [role, normalizeCoverageGrid(roleCoverage?.[role], shiftTypes)])
@@ -422,7 +457,7 @@ const roleCoverageHasDemand = (roleCoverage = {}) =>
 const normalizeRoleRequirements = (
   roleRequirements = {},
   teamRoles = [],
-  shiftTypes = BASE_SHIFT_TYPES,
+  shiftTypes = DEFAULT_SHIFT_IDS,
   operatingHours = normalizeOperatingHours()
 ) =>
   Object.fromEntries(
@@ -436,7 +471,7 @@ const normalizeRoleRequirements = (
 const normalizeRoleAssignments = (
   assignments = {},
   employees = [],
-  shiftTypes = BASE_SHIFT_TYPES,
+  shiftTypes = DEFAULT_SHIFT_IDS,
   operatingHours = normalizeOperatingHours()
 ) =>
   Object.fromEntries(
@@ -461,7 +496,7 @@ const normalizeAssignments = (
   assignments = {},
   employees = [],
   teamRoles = [],
-  shiftTypes = BASE_SHIFT_TYPES,
+  shiftTypes = DEFAULT_SHIFT_IDS,
   operatingHours = normalizeOperatingHours()
 ) =>
   Object.fromEntries(
@@ -498,7 +533,7 @@ const setAssignmentsForRole = (
   role = "",
   employees = [],
   nextRoleAssignments = {},
-  shiftTypes = BASE_SHIFT_TYPES,
+  shiftTypes = DEFAULT_SHIFT_IDS,
   operatingHours = normalizeOperatingHours()
 ) => ({
   ...assignments,
@@ -535,7 +570,7 @@ const normalizeRoles = (employee = {}) => {
   return [BASE_TEAM_ROLES.MANAGER];
 };
 
-const normalizeEmployee = (employee, shiftTypes = BASE_SHIFT_TYPES) => {
+const normalizeEmployee = (employee, shiftTypes = DEFAULT_SHIFT_IDS) => {
   const { role: _legacyRole, ...rest } = employee;
 
   return {
@@ -591,7 +626,7 @@ const buildAssignments = (
   role,
   requirements,
   allAssignments = {},
-  shiftTypes = BASE_SHIFT_TYPES,
+  shiftTypes = DEFAULT_SHIFT_IDS,
   operatingHours = normalizeOperatingHours()
 ) => {
   const assignments = Object.fromEntries(employees.map((employee) => [employee.id, {}]));
@@ -604,8 +639,9 @@ const buildAssignments = (
   }
 
   // Everything scheduled under OTHER roles this week — used so auto-build
-  // respects an employee's cross-role shift cap and never double-books the
-  // same day+shift under two roles at once.
+  // respects an employee's cross-role shift cap and never gives anyone a
+  // second shift on a day they already work (that needs a manager's say-so,
+  // so only a hand pick can do it).
   const otherRolesAssignments = Object.fromEntries(
     Object.entries(allAssignments).filter(([otherRole]) => otherRole !== role)
   );
@@ -625,10 +661,8 @@ const buildAssignments = (
         attempts += 1;
 
         const availableShifts = candidate.availability?.[day] ?? [];
-        const hasShiftAlready = assignments[candidate.id][day]?.includes(shift);
-        const isDoubleBookedElsewhere = Object.values(otherRolesAssignments).some(
-          (bucket) => (bucket[candidate.id]?.[day] ?? []).includes(shift)
-        );
+        const worksThatDay = (assignments[candidate.id][day] ?? []).length > 0
+          || Object.values(otherRolesAssignments).some((bucket) => (bucket[candidate.id]?.[day] ?? []).length > 0);
         const assignedThisRole = openDays.reduce(
           (total, openDay) => total + ((assignments[candidate.id][openDay] ?? []).length),
           0,
@@ -638,8 +672,7 @@ const buildAssignments = (
 
         if (
           !availableShifts.includes(shift)
-          || hasShiftAlready
-          || isDoubleBookedElsewhere
+          || worksThatDay
           || (assignedThisRole + assignedOtherRoles) >= maxShiftsPerWeek
         ) {
           continue;
@@ -660,7 +693,7 @@ export const calculateScheduleReview = ({
   requirements = {},
   employees = [],
   selectedRole = "",
-  shiftTypes = BASE_SHIFT_TYPES,
+  shiftTypes = DEFAULT_SHIFT_IDS,
   operatingHours = normalizeOperatingHours(),
 }) => {
   const roleEmployees = employees.filter(
@@ -1160,6 +1193,11 @@ export const getEligibleCandidates = ({ schedule = {}, employees = [], settings 
         ([otherRole, otherBucket]) =>
           otherRole !== role && (otherBucket[employee.id]?.[day] ?? []).includes(shift)
       );
+      // Already on a different shift that day (any role). Allowed, but it is
+      // a second shift, which the manager confirms when publishing.
+      const isSecondShift = Object.values(allAssignments).some(
+        (otherBucket) => (otherBucket[employee.id]?.[day] ?? []).some((otherShift) => otherShift !== shift)
+      );
       const blockedReason = !isAvailable
         ? "unavailable"
         : isDoubleBooked
@@ -1168,11 +1206,34 @@ export const getEligibleCandidates = ({ schedule = {}, employees = [], settings 
             ? "at-cap"
             : null;
 
-      return { employee, cap, assignedThisWeek, blockedReason, eligible: !blockedReason };
+      return { employee, cap, assignedThisWeek, blockedReason, eligible: !blockedReason, isSecondShift };
     })
     .sort(
       (a, b) => Number(b.eligible) - Number(a.eligible) || a.assignedThisWeek - b.assignedThisWeek
     );
+};
+
+// Everyone working more than one shift on the same day this week, across
+// all roles: [{ employeeId, day, shifts: [{ role, shift }] }]. A second
+// shift is allowed, but only with the manager's confirmation at Publish.
+export const getSecondShifts = (assignments = {}) => {
+  const byEmployeeDay = new Map();
+
+  Object.entries(assignments).forEach(([role, bucket]) => {
+    Object.entries(bucket ?? {}).forEach(([employeeId, byDay]) => {
+      DAYS.forEach((day) => {
+        (byDay?.[day] ?? []).forEach((shift) => {
+          const key = `${employeeId}__${day}`;
+          const entry = byEmployeeDay.get(key) ?? { employeeId, day, shifts: [] };
+
+          entry.shifts.push({ role, shift });
+          byEmployeeDay.set(key, entry);
+        });
+      });
+    });
+  });
+
+  return [...byEmployeeDay.values()].filter((entry) => entry.shifts.length > 1);
 };
 
 // Per-(role, shift) cards for one day of the Day builder, respecting the
@@ -1369,7 +1430,7 @@ const hasScheduleDraftProgress = (schedule = {}) => {
 
 const createDefaultSchedule = (
   employees = [],
-  shiftTypes = BASE_SHIFT_TYPES,
+  shiftTypes = DEFAULT_SHIFT_IDS,
   teamRoles = Object.values(BASE_TEAM_ROLES),
   operatingHours = normalizeOperatingHours()
 ) => {
@@ -1396,10 +1457,9 @@ const createDefaultState = () => {
     businessName: "ShiftSizzle",
     locationName: "",
     publishNotifications: true,
-    shiftTypes: [...BASE_SHIFT_TYPES],
-    shiftTimes: normalizeShiftTimes({}, BASE_SHIFT_TYPES),
+    shiftDefs: normalizeShiftDefs(DEFAULT_SHIFT_DEFS),
     teamRoles: [...DEFAULT_TEAM_ROLES],
-    roleCoverage: normalizeRoleCoverage({}, DEFAULT_TEAM_ROLES, BASE_SHIFT_TYPES),
+    roleCoverage: normalizeRoleCoverage({}, DEFAULT_TEAM_ROLES, DEFAULT_SHIFT_IDS),
     weekStartsOn: "",
     operatingHours: normalizeOperatingHours(),
   };
@@ -1415,7 +1475,7 @@ const createDefaultState = () => {
     locations: [],
     currentLocationId: null,
     employees: [],
-    schedule: createDefaultSchedule([], BASE_SHIFT_TYPES, getTeamRoles(settings, []), normalizeOperatingHours()),
+    schedule: createDefaultSchedule([], DEFAULT_SHIFT_IDS, getTeamRoles(settings, []), normalizeOperatingHours()),
     schedules: [],
     // Call-out events (§6), org-wide and not week-scoped in state — each
     // row carries its own weekStartDate.
@@ -1428,21 +1488,26 @@ const createDefaultState = () => {
 };
 
 const normalizeSettings = (settings = {}, schedule = {}) => {
-  const { additionalTeamRoles: _legacyAdditionalTeamRoles, ...normalizedSettings } = {
+  const {
+    additionalTeamRoles: _legacyAdditionalTeamRoles,
+    shiftTypes: _legacyShiftTypes,
+    shiftTimes: _legacyShiftTimes,
+    ...normalizedSettings
+  } = {
     ...createDefaultState().settings,
     ...settings,
   };
 
   const explicitTeamRoles = getUniqueValues(settings.teamRoles ?? []);
-  const resolvedShiftTypes = getShiftTypes(normalizedSettings);
+  const shiftDefs = normalizeShiftDefs(normalizedSettings.shiftDefs);
+  const resolvedShiftTypes = shiftDefs.map((def) => def.id);
   const resolvedTeamRoles = explicitTeamRoles.length
     ? explicitTeamRoles
     : legacyTeamRoles(settings.additionalTeamRoles ?? []);
 
   return {
     ...normalizedSettings,
-    shiftTypes: resolvedShiftTypes,
-    shiftTimes: normalizeShiftTimes(normalizedSettings.shiftTimes, resolvedShiftTypes),
+    shiftDefs,
     teamRoles: resolvedTeamRoles,
     roleCoverage: normalizeRoleCoverage(normalizedSettings.roleCoverage, resolvedTeamRoles, resolvedShiftTypes),
     weekStartsOn: inferWeekStartsOn(normalizedSettings, schedule),
@@ -1580,7 +1645,7 @@ const appStateReducer = (state, action) => {
       // A changed coverage template re-seeds this week's requirements for any
       // role that hasn't already snapshotted a record for the week.
       const coverageChanged = "roleCoverage" in action.payload
-        || ["shiftTypes", "teamRoles", "operatingHours"].some((key) => key in action.payload);
+        || ["shiftDefs", "teamRoles", "operatingHours"].some((key) => key in action.payload);
       const recordsByRole = coverageChanged
         ? Object.fromEntries(
             state.schedules
@@ -1592,7 +1657,7 @@ const appStateReducer = (state, action) => {
         ? seedRoleRequirements(recordsByRole, settings, teamRoles, shiftTypes, operatingHours)
         : normalizeRoleRequirements(state.schedule.roleRequirements, teamRoles, shiftTypes, operatingHours);
       const assignments = normalizeAssignments(state.schedule.assignments, employees, teamRoles, shiftTypes, operatingHours);
-      const invalidatesDraft = ["shiftTypes", "teamRoles", "operatingHours", "weekStartsOn", "roleCoverage"]
+      const invalidatesDraft = ["shiftDefs", "teamRoles", "operatingHours", "weekStartsOn", "roleCoverage"]
         .some((key) => key in action.payload);
       const draftResetFields = invalidatesDraft
         ? { hasUnsavedChanges: true, status: "draft" }
@@ -1862,9 +1927,10 @@ const appStateReducer = (state, action) => {
     }
     // Replaces one role's assignments with an externally-produced list of
     // picks (the AI schedule draft), keeping every rule the reducer enforces
-    // — availability, the cross-role weekly cap, no same-day/same-shift
-    // double-booking, no duplicates. Picks that would break a rule are
-    // dropped, so a bad draft can only under-fill, never mis-schedule.
+    // — availability, the cross-role weekly cap, at most one shift a day per
+    // person (a second needs a manager's hand pick), no duplicates. Picks
+    // that would break a rule are dropped, so a bad draft can only
+    // under-fill, never mis-schedule.
     case "APPLY_ROLE_ASSIGNMENTS": {
       const { role, picks = [] } = action.payload ?? {};
 
@@ -1897,7 +1963,7 @@ const appStateReducer = (state, action) => {
 
         const currentDay = nextRoleBucket[employeeId][day] ?? [];
 
-        if (currentDay.includes(shift)) {
+        if (currentDay.length > 0) {
           return;
         }
 
@@ -1905,11 +1971,11 @@ const appStateReducer = (state, action) => {
           return;
         }
 
-        const doubleBooked = Object.values(otherRoles).some(
-          (bucket) => (bucket[employeeId]?.[day] ?? []).includes(shift)
+        const worksThatDayElsewhere = Object.values(otherRoles).some(
+          (bucket) => (bucket[employeeId]?.[day] ?? []).length > 0
         );
 
-        if (doubleBooked) {
+        if (worksThatDayElsewhere) {
           return;
         }
 
@@ -2278,14 +2344,25 @@ const appStateReducer = (state, action) => {
         : [{
             id: state.currentLocationId || DEFAULT_LOCATION_ID,
             name: seededSettings.locationName || seededSettings.businessName || 'Main location',
-            shiftTypes: seededSettings.shiftTypes,
-            shiftTimes: seededSettings.shiftTimes,
+            shiftDefs: seededSettings.shiftDefs,
             teamRoles: seededSettings.teamRoles,
             weekStartsOn: seededSettings.weekStartsOn,
             operatingHours: seededSettings.operatingHours,
             roleCoverage: seededSettings.roleCoverage,
           }];
-      const locations = rawLocations.map(normalizeLocation);
+      // The same coverage backfill, per real location: one with no demand
+      // takes it from that location's own saved weeks. (Since 0007 every
+      // org has real locations, so the org-level backfill above only ever
+      // reaches the synthesized one.)
+      const locations = rawLocations.map(normalizeLocation).map((location) => {
+        if (!action.payload.locations?.length || roleCoverageHasDemand(location.roleCoverage)) {
+          return location;
+        }
+
+        const locationSchedules = (schedules ?? []).filter((entry) => !entry.locationId || entry.locationId === location.id);
+
+        return normalizeLocation({ ...location, roleCoverage: deriveCoverageFromSchedules(locationSchedules) });
+      });
       const currentLocationId = locations.some((location) => location.id === state.currentLocationId)
         ? state.currentLocationId
         : locations[0]?.id ?? null;
@@ -2452,6 +2529,7 @@ export const writeOrgMirror = (orgId, { settings, locations = [], employees, sch
 export const AppStateProvider = ({ children }) => {
   const { membership } = useAuth();
   const orgId = membership?.orgId ?? null;
+  const canSeeContacts = membership?.accountRole !== 'staff';
   const [state, dispatch] = useReducer(appStateReducer, undefined, createDefaultState);
   // Transient, UI-only. Kept out of the reducer (and the mirror) so setting
   // it never re-triggers the push effect. 'saved' | 'saving' | 'offline' | 'error'.
@@ -2473,7 +2551,7 @@ export const AppStateProvider = ({ children }) => {
 
     let isCurrent = true;
 
-    fetchOrgBundle(orgId)
+    fetchOrgBundle(orgId, { canSeeContacts })
       .then((bundle) => {
         if (!isCurrent) {
           return;
@@ -2515,7 +2593,7 @@ export const AppStateProvider = ({ children }) => {
       isCurrent = false;
       unsubscribe();
     };
-  }, [orgId]);
+  }, [orgId, canSeeContacts]);
 
   // Diffs the current bundle against what was last confirmed on the server
   // and writes only what changed. `force` re-sends everything (used on

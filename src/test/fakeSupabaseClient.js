@@ -6,10 +6,46 @@
 
 const clone = (value) => (value === undefined ? value : JSON.parse(JSON.stringify(value)));
 
+// Test-only shorthand: `shiftTypes: ['Open', 'Close']` (plus optional
+// `shiftTimes: { Open: { startTime, endTime } }`) becomes shift definitions
+// whose id is the name, so fixtures can key availability and assignments by
+// readable names. The app itself only ever reads `shiftDefs`.
+export const shiftDefsFromNames = (names = [], times = {}) =>
+  names.map((name) => ({
+    id: name,
+    name,
+    start: times?.[name]?.startTime ?? '',
+    end: times?.[name]?.endTime ?? '',
+  }));
+
+// What the signed-in member may read, standing in for the row-level
+// security in migration 0011: staff see only their own employee row and
+// availability, and only published schedules. Everyone else sees it all.
+const visibleRows = (tables, tableName, session) => {
+  const rows = tables[tableName];
+  const membership = tables.memberships.find((row) => row.user_id === session?.user?.id && row.status === 'active');
+
+  if (membership?.account_role !== 'staff') {
+    return rows;
+  }
+
+  if (tableName === 'employees' || tableName === 'employee_availability') {
+    const idColumn = tableName === 'employees' ? 'id' : 'employee_id';
+    return rows.filter((row) => row[idColumn] === membership.employee_id);
+  }
+
+  if (tableName === 'schedule_records') {
+    return rows.filter((row) => row.status === 'published');
+  }
+
+  return rows;
+};
+
 class FakeQueryBuilder {
-  constructor(tables, tableName) {
+  constructor(tables, tableName, getSession = () => null) {
     this.tables = tables;
     this.tableName = tableName;
+    this.getSession = getSession;
     this.filters = [];
     this.mode = 'select';
     this.singleMode = null;
@@ -94,7 +130,10 @@ class FakeQueryBuilder {
       return { data: rows[existingIndex], error: null };
     }
 
-    const filtered = rows.filter((row) => this.matches(row)).map(clone);
+    const readable = this.tableName === 'employee_directory'
+      ? this.tables.employees.map(({ id, org_id, location_id, name, roles, status }) => ({ id, org_id, location_id, name, roles, status }))
+      : visibleRows(this.tables, this.tableName, this.getSession());
+    const filtered = readable.filter((row) => this.matches(row)).map(clone);
 
     if (this.singleMode === 'single') {
       return filtered[0]
@@ -149,7 +188,7 @@ export const createFakeSupabaseClient = () => {
     __tables: tables,
     __setSession: setSession,
 
-    from: (tableName) => new FakeQueryBuilder(tables, tableName),
+    from: (tableName) => new FakeQueryBuilder(tables, tableName, () => session),
 
     rpc: async (fnName, args) => {
       if (fnName === 'create_organization') {
@@ -162,7 +201,6 @@ export const createFakeSupabaseClient = () => {
           location_name: '',
           scheduler_name: '',
           publish_notifications: true,
-          shift_types: ['Open', 'Mid', 'Close'],
           team_roles: ['Manager', 'Server', 'Host', 'Bartender', 'Cook'],
           additional_team_roles: [],
           week_starts_on: '',
@@ -234,13 +272,28 @@ export const seedFakeSupabase = (client, { userId = 'test-user', orgId = 'test-o
     name: settings.businessName ?? 'ShiftSizzle',
     location_name: settings.locationName ?? '',
     publish_notifications: settings.publishNotifications ?? true,
-    shift_types: settings.shiftTypes ?? ['Open', 'Mid', 'Close'],
-    shift_times: settings.shiftTimes ?? {},
     role_coverage: settings.roleCoverage ?? {},
     team_roles: settings.teamRoles ?? ['Manager', 'Server', 'Host', 'Bartender', 'Cook'],
     additional_team_roles: settings.additionalTeamRoles ?? [],
     week_starts_on: settings.weekStartsOn ?? '',
     operating_hours: settings.operatingHours ?? {},
+    created_at: now,
+    updated_at: now,
+  });
+
+  // One location, carrying the shift list and the other per-location
+  // settings, named the way the app names one it has to make up itself.
+  client.__tables.locations.push({
+    id: `${orgId}-location`,
+    org_id: orgId,
+    name: settings.locationName || settings.businessName || 'Main location',
+    address: '',
+    shift_defs: settings.shiftDefs ?? shiftDefsFromNames(settings.shiftTypes ?? ['Open', 'Mid', 'Close'], settings.shiftTimes),
+    team_roles: settings.teamRoles ?? ['Manager', 'Server', 'Host', 'Bartender', 'Cook'],
+    week_starts_on: settings.weekStartsOn ?? '',
+    operating_hours: settings.operatingHours ?? {},
+    role_coverage: settings.roleCoverage ?? {},
+    is_archived: false,
     created_at: now,
     updated_at: now,
   });

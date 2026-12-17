@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { computeWeekGrid, coverageStatus } from './AppState';
+import { shiftDefsFromNames } from '../test/fakeSupabaseClient';
 
 const settings = {
-  shiftTypes: ['Open', 'Close'],
+  shiftDefs: shiftDefsFromNames(['Open', 'Close']),
   operatingHours: {
     Monday: { isOpen: true, openTime: '09:00', closeTime: '17:00' },
     Tuesday: { isOpen: true, openTime: '09:00', closeTime: '17:00' },
@@ -88,7 +89,7 @@ describe('computeWeekGrid', () => {
   });
 
   it('labels a shift row with its configured time range', () => {
-    const timed = { ...settings, shiftTimes: { Open: { startTime: '09:00', endTime: '13:00' } } };
+    const timed = { ...settings, shiftDefs: shiftDefsFromNames(['Open', 'Close'], { Open: { startTime: '09:00', endTime: '13:00' } }) };
     const grid = computeWeekGrid({ schedule, employees, settings: timed, teamRoles: ['Server'], role: 'Server' });
 
     expect(grid.rows.find((row) => row.shift === 'Open').label).toBe('Open · 9a–1p');

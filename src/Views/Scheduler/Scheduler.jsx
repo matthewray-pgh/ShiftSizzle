@@ -18,6 +18,8 @@ import {
   getPriorScheduledWeekStart,
   getRolesWithSignal,
   getSchedulerReadiness,
+  getShiftDefs,
+  getShiftName,
   getShiftTypes,
   getTeamRoles,
   getWeekChoices,
@@ -781,6 +783,12 @@ export const Scheduler = () => {
   const locationSchedules = getLocationSchedules(state);
   const aiPriorWeekStart = getPriorScheduledWeekStart(locationSchedules, schedule.startDate);
 
+  // The function reads and writes shift names, not ids: names are what the
+  // model can reason about ("no Close then Open"), and they're unique within
+  // a location. requestAiSchedule maps the answer back to ids.
+  const shiftName = (shiftId) => getShiftName(settings, shiftId);
+  const namesFor = (shiftIds = []) => shiftIds.filter((shiftId) => shiftTypes.includes(shiftId)).map(shiftName);
+
   const buildAiRequestForRole = (role) => {
     const roleEmployees = employees.filter(
       (employee) => employee.status !== 'archived' && (employee.roles ?? []).includes(role),
@@ -788,7 +796,7 @@ export const Scheduler = () => {
     const req = schedule.roleRequirements[role] ?? {};
     const requirements = Object.fromEntries(openDays.map((day) => [
       day,
-      Object.fromEntries(shiftTypes.map((shift) => [shift, req[day]?.[shift] ?? 0])),
+      Object.fromEntries(shiftTypes.map((shift) => [shiftName(shift), req[day]?.[shift] ?? 0])),
     ]));
     const existing = [];
 
@@ -797,7 +805,7 @@ export const Scheduler = () => {
 
       roleEmployees.forEach((employee) => {
         openDays.forEach((day) => {
-          (bucket[employee.id]?.[day] ?? []).forEach((shift) => {
+          namesFor(bucket[employee.id]?.[day]).forEach((shift) => {
             existing.push({ employee_id: employee.id, day, shift, role: otherRole });
           });
         });
@@ -818,7 +826,7 @@ export const Scheduler = () => {
       }
 
       openDays.forEach((day) => {
-        (byDay?.[day] ?? []).forEach((shift) => {
+        namesFor(byDay?.[day]).forEach((shift) => {
           lastWeek.push({ employee_id: employeeId, day, shift });
         });
       });
@@ -828,12 +836,14 @@ export const Scheduler = () => {
       role,
       week_label: schedule.weekLabel,
       days: openDays,
-      shift_types: shiftTypes,
+      shift_types: shiftTypes.map(shiftName),
       employees: roleEmployees.map((employee) => ({
         id: employee.id,
         name: employee.name,
         shifts_per_week: employee.shiftsPerWeek,
-        availability: employee.availability,
+        availability: Object.fromEntries(
+          Object.entries(employee.availability ?? {}).map(([day, shiftIds]) => [day, namesFor(shiftIds)]),
+        ),
       })),
       requirements,
       existing_assignments: existing,
@@ -853,7 +863,7 @@ export const Scheduler = () => {
     const roles = rolesToShow.filter(roleNeedsStaff);
     const results = await mapWithConcurrency(roles, AI_DRAFT_CONCURRENCY, async (role) => ({
       role,
-      ...(await requestAiSchedule(supabase, buildAiRequestForRole(role))),
+      ...(await requestAiSchedule(supabase, buildAiRequestForRole(role), { shiftDefs: getShiftDefs(settings) })),
     }));
 
     if (results.some((result) => result.error === AI_UNAVAILABLE)) {

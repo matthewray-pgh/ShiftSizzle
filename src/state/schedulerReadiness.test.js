@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import { getSchedulerReadiness } from './AppState';
+import { shiftDefsFromNames } from '../test/fakeSupabaseClient';
 
 const baseState = (overrides = {}) => ({
   settings: {
     weekStartsOn: '',
-    shiftTypes: ['Open'],
+    shiftDefs: shiftDefsFromNames(['Open']),
     teamRoles: ['Server'],
     roleCoverage: {},
     operatingHours: {},

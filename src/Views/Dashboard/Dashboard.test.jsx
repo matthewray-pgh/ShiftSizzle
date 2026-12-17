@@ -327,7 +327,8 @@ describe('Dashboard view', () => {
         startDate: '2026-05-24',
         endDate: '2026-05-30',
         role: 'Manager',
-        status: 'draft',
+        // Staff only ever receive published weeks.
+        status: 'published',
         requirements: grid(1),
         assignments: { 1: { ...emptyAssignments(), Monday: ['Open'] } },
         notes: 'Patio opens for summer.',
@@ -352,6 +353,36 @@ describe('Dashboard view', () => {
     expect(screen.getByText('Business Hours')).toBeInTheDocument();
     expect(screen.getByText('Manager Notes')).toBeInTheDocument();
     expect(screen.getByText('Patio opens for summer.')).toBeInTheDocument();
+  });
+
+  it('never shows staff a week that is still a draft', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-05-27T12:00:00'));
+
+    await renderView(Dashboard, {
+      employeeId: '2',
+      accountRole: 'staff',
+      settings: { shiftTypes: ['Open'], weekStartsOn: 'Sunday', operatingHours: mondayOnlyOperatingHours },
+      employees: [
+        { id: '1', name: 'Jen Ray', roles: ['Manager'], status: 'active', shiftsPerWeek: 2, availability: availableEveryDay },
+        { id: '2', name: 'Ava Cole', roles: ['Server'], status: 'active', shiftsPerWeek: 2, availability: availableEveryDay },
+      ],
+      schedules: [{
+        weekLabel: 'May 24 - May 30, 2026',
+        startDate: '2026-05-24',
+        endDate: '2026-05-30',
+        role: 'Server',
+        status: 'draft',
+        requirements: grid(1),
+        assignments: { 2: { ...emptyAssignments(), Monday: ['Open'] } },
+        notes: 'Draft: still deciding the patio.',
+      }],
+    });
+
+    expect(screen.getByText('My Schedule')).toBeInTheDocument();
+    expect(screen.queryByText('Draft: still deciding the patio.')).not.toBeInTheDocument();
+    // The draft put Ava on Monday Open; she must not see it yet.
+    expect(document.querySelector('.dashboard__schedule-chip')).toBeNull();
   });
 
   // The old "This is me" Settings stand-in for sign-in is gone — identity

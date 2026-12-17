@@ -38,6 +38,25 @@ describe('Team view', () => {
     expect(screen.getByPlaceholderText('Search employees')).toBeInTheDocument();
   });
 
+  it('gives staff no roster export and no coworkers\' contact details', async () => {
+    await renderView(Team, { accountRole: 'staff', employeeId: '7' });
+
+    expect(screen.queryByRole('button', { name: /Roster data/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Export roster/)).not.toBeInTheDocument();
+    expect(screen.getByText('Jen Ray')).toBeInTheDocument();
+    // Jen's number is in the seed, but a staff session never receives it.
+    expect(screen.queryByText('(555) 010-1001')).not.toBeInTheDocument();
+    expect(screen.queryByText('jen@shiftsizzle.app')).not.toBeInTheDocument();
+  });
+
+  it('offers managers the roster export', async () => {
+    await renderView(Team, { accountRole: 'manager' });
+
+    fireEvent.click(screen.getByRole('button', { name: /Roster data/ }));
+    expect(screen.getByRole('menuitem', { name: /Export roster/ })).toBeInTheDocument();
+    expect(screen.getByText('(555) 010-1001')).toBeInTheDocument();
+  });
+
   it('can archive and reactivate a team member from the edit modal', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
 

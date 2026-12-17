@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { getUnresolvedScheduleItems } from './AppState';
+import { shiftDefsFromNames } from '../test/fakeSupabaseClient';
 
 const settings = {
-  shiftTypes: ['Open'],
+  shiftDefs: shiftDefsFromNames(['Open']),
   teamRoles: ['Manager', 'Server'],
   operatingHours: {
     Monday: { isOpen: true, openTime: '09:00', closeTime: '17:00' },

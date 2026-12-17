@@ -2,7 +2,7 @@ import React, { useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 
 import { ContentPanel } from '../../Components';
-import { computeWeekReviewTotals, DAYS, getCurrentWeekStartDate, getOpenDays, getSchedulerReadiness, getShiftTypes, getTeamRoles, getUnresolvedScheduleItems, getWeekView, useAppState } from '../../state/AppState';
+import { computeWeekReviewTotals, DAYS, getCurrentWeekStartDate, getOpenDays, getSchedulerReadiness, getShiftName, getShiftTypes, getTeamRoles, getUnresolvedScheduleItems, getWeekView, useAppState } from '../../state/AppState';
 import { useAuth } from '../../state/AuthState';
 
 import './Dashboard.scss';
@@ -266,8 +266,8 @@ export const Dashboard = () => {
 
     const shifts = [...new Set(workingDay.roles.flatMap((role) => role.shifts))];
 
-    return { day: workingDay.day.slice(0, 3), label: shifts.join(', ') };
-  }, [myScheduleDays]);
+    return { day: workingDay.day.slice(0, 3), label: shifts.map((shift) => getShiftName(settings, shift)).join(', ') };
+  }, [myScheduleDays, settings]);
 
   const toggleMyAvailability = (day, shift) => {
     if (!me) {
@@ -541,11 +541,15 @@ export const Dashboard = () => {
                       <strong className="dashboard__myschedule-day">{day.slice(0, 3)}</strong>
                       {working.length ? (
                         <div className="dashboard__schedule-day-shifts">
-                          {working.map(({ role, shifts }) => (
-                            <span key={role} className="dashboard__schedule-chip">
-                              {me.roles.length > 1 ? `${role}: ${shifts.join(', ')}` : shifts.join(', ')}
-                            </span>
-                          ))}
+                          {working.map(({ role, shifts }) => {
+                            const names = shifts.map((shift) => getShiftName(settings, shift)).join(', ');
+
+                            return (
+                              <span key={role} className="dashboard__schedule-chip">
+                                {me.roles.length > 1 ? `${role}: ${names}` : names}
+                              </span>
+                            );
+                          })}
                         </div>
                       ) : (
                         <span className="dashboard__schedule-off">Off</span>
@@ -575,7 +579,7 @@ export const Dashboard = () => {
                             onClick={() => toggleMyAvailability(day, shift)}
                             aria-pressed={isAvailable}
                           >
-                            {shift}
+                            {getShiftName(settings, shift)}
                           </button>
                         );
                       })}
