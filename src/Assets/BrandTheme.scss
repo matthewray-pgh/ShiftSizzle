@@ -39,6 +39,17 @@ a {
   color: styles.$primary;
 }
 
+// iPhone Safari zooms in on any text box whose text is under 16px when it is
+// tapped, and stays zoomed, which pushes the fixed tab bar off screen. On
+// phone widths every text box gets at least 16px, whatever its page sets.
+@media (max-width: t.$breakpoint-wide) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="button"]):not([type="submit"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
 // One visible keyboard focus ring everywhere. Mouse and touch focus stay
 // quiet because :focus-visible only matches keyboard-style focus.
 :focus-visible {
