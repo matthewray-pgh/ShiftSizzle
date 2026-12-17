@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -129,8 +129,10 @@ describe('Scheduler view', () => {
       employees: [{ id: '1', name: 'Jen Ray', roles: ['Manager'], shiftsPerWeek: 2, status: 'active', availability: availableEveryDay }],
     });
 
-    expect(screen.getByRole('button', { name: /Change week — May 25/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /^Manager/ })).toHaveAttribute('aria-selected', 'true');
+    // The deep link is applied by a mount effect, which can land just after
+    // the Publish button first appears.
+    expect(await screen.findByRole('button', { name: /Change week — May 25/ })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('tab', { name: /^Manager/ })).toHaveAttribute('aria-selected', 'true'));
     expect(window.location.search).toBe('');
   });
 
