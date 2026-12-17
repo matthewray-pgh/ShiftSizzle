@@ -1,4 +1,4 @@
-import { DAYS, formatShiftLabel, formatShiftTimeRange, getShiftTime } from '../../state/AppState';
+import { DAYS, formatShiftLabel, formatShiftTimeRange, getShiftName, getShiftTime } from '../../state/AppState';
 
 import './CoverageHeatmap.scss';
 
@@ -29,10 +29,11 @@ export const CoverageHeatmap = ({ settings, shiftTypes, roles, operatingHours, c
 
         {shiftTypes.map((shift) => {
           const range = formatShiftTimeRange(getShiftTime(settings, shift));
+          const name = getShiftName(settings, shift);
 
           return [
             <span key={`${shift}-label`} className="coverage-heatmap__shift">
-              <strong>{shift}</strong>
+              <strong>{name}</strong>
               {range && <span>{range}</span>}
             </span>,
             ...DAYS.map((day) => {
@@ -49,7 +50,7 @@ export const CoverageHeatmap = ({ settings, shiftTypes, roles, operatingHours, c
                   className={`coverage-heatmap__tile ${total === 0 ? 'is-empty' : ''}`.trim()}
                   style={{ '--strength': total === 0 ? 0 : 0.18 + 0.6 * (total / busiest) }}
                   aria-pressed={hasSelection && selected.day === day && selected.shift === shift}
-                  aria-label={`${day} ${shift}: ${total} needed`}
+                  aria-label={`${day} ${name}: ${total} needed`}
                   onClick={() => onSelect({ day, shift })}
                 >
                   {total}
@@ -69,7 +70,7 @@ export const CoverageHeatmap = ({ settings, shiftTypes, roles, operatingHours, c
       </div>
 
       {hasSelection ? (
-        <div className="coverage-heatmap__detail" aria-label={`${selected.day} ${selected.shift} coverage`}>
+        <div className="coverage-heatmap__detail" aria-label={`${selected.day} ${getShiftName(settings, selected.shift)} coverage`}>
           <div className="coverage-heatmap__detail-head">
             <strong>{selected.day} · {formatShiftLabel(settings, selected.shift, selected.day)}</strong>
             {onApplyDayToAll && (

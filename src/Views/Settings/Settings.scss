@@ -412,6 +412,31 @@
     }
   }
 
+  // Reads as the shift's title until focused; editing it renames the shift.
+  &__shift-name {
+    flex: 1;
+    min-width: 0;
+    padding: 0.2rem 0.4rem;
+    margin-left: -0.4rem;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: #14213d;
+    font: inherit;
+    font-size: 0.94rem;
+    font-weight: 700;
+
+    &:hover,
+    &:focus {
+      border-color: #cbd5e1;
+      background: #fff;
+    }
+
+    &[aria-invalid='true'] {
+      border-color: #dc2626;
+    }
+  }
+
 
   &__shift-remove {
     display: inline-flex;

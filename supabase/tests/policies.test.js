@@ -4,48 +4,15 @@
 // with a stand-in `auth` schema, then acts as different users to check the
 // row-level security policies and security-definer functions: each tenant
 // boundary holds, each role can do what the app needs, and nothing more.
-import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-import { PGlite } from '@electric-sql/pglite';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'migrations');
-
-// Just enough of Supabase's auth schema and roles for the migrations and
-// policies: auth.uid() reads a session setting the tests control.
-const AUTH_STUB = `
-  create role anon nologin;
-  create role authenticated nologin;
-  create role service_role nologin bypassrls;
-  create schema auth;
-  create table auth.users (id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb default '{}');
-  create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
-  create function auth.email() returns text language sql stable security definer as $$ select email from auth.users where id = auth.uid() $$;
-  grant usage on schema public, auth to anon, authenticated, service_role;
-  alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
-  alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
-`;
+import { applyMigration, createDatabase, migrationFiles, one as queryOne, runAs } from './pglite';
 
 let db;
 const ids = {};
 
-const one = async (sql, params) => (await db.query(sql, params)).rows[0];
-
-// Runs `sql` as a signed-in user (or anonymously when `uid` is null) and
-// returns `{ ok, rows }` or `{ ok: false, error }`.
-const as = async (uid, sql, params = []) => {
-  await db.exec(uid ? `set role authenticated; set test.uid = '${uid}';` : `set role anon; set test.uid = '';`);
-
-  try {
-    return { ok: true, rows: (await db.query(sql, params)).rows };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  } finally {
-    await db.exec(`reset role; set test.uid = '';`);
-  }
-};
+const one = (sql, params) => queryOne(db, sql, params);
+const as = (uid, sql, params = []) => runAs(db, uid, sql, params);
 
 const addUser = async (email, meta = {}) =>
   (await one('insert into auth.users (email, raw_user_meta_data) values ($1, $2) returning id', [email, meta])).id;
@@ -60,12 +27,10 @@ const addEmployee = async (orgId, locationId, name) =>
   (await one('insert into employees (org_id, location_id, name, roles) values ($1, $2, $3, $4) returning id', [orgId, locationId, name, ['Barista']])).id;
 
 beforeAll(async () => {
-  db = new PGlite();
-  await db.exec(AUTH_STUB);
+  db = await createDatabase();
 
-  for (const file of readdirSync(MIGRATIONS_DIR).filter((name) => name.endsWith('.sql')).sort()) {
-    // PGlite has no pgcrypto; gen_random_uuid() is built into Postgres 13+.
-    await db.exec(readFileSync(join(MIGRATIONS_DIR, file), 'utf8').replace(/create extension[^;]*;/gi, ''));
+  for (const file of migrationFiles()) {
+    await applyMigration(db, file);
   }
 
   // Two businesses. A has two locations, an owner, a manager scoped to the
@@ -224,5 +189,113 @@ describe('locations', () => {
 
     const owner = await grant(ids.ownerA, ids.mManagerA, ids.la2);
     expect(owner.ok, owner.error).toBe(true);
+  });
+});
+
+describe('what staff can read (0011)', () => {
+  beforeAll(async () => {
+    await one("update employees set contact = '555-0199', email = 'ada@example.com' where id = $1 returning id", [ids.empA]);
+    await one(
+      "insert into employee_availability (employee_id, org_id, availability) values ($1, $2, '{\"Monday\": []}') returning employee_id",
+      [ids.empA, ids.orgA],
+    );
+    await one(
+      "insert into employee_availability (employee_id, org_id, availability) values ($1, $2, '{\"Monday\": []}') returning employee_id",
+      [ids.empStaff, ids.orgA],
+    );
+    ids.published = (await one(
+      "insert into schedule_records (org_id, location_id, start_date, end_date, role, status) values ($1, $2, '2026-01-05', '2026-01-11', 'Barista', 'published') returning id",
+      [ids.orgA, ids.la1],
+    )).id;
+    ids.draft = (await one(
+      "insert into schedule_records (org_id, location_id, start_date, end_date, role, status) values ($1, $2, '2026-01-12', '2026-01-18', 'Barista', 'draft') returning id",
+      [ids.orgA, ids.la1],
+    )).id;
+  });
+
+  it('shows staff published schedules but never drafts', async () => {
+    const staff = (await as(ids.staffA, 'select id from schedule_records')).rows.map((row) => row.id);
+    expect(staff).toContain(ids.published);
+    expect(staff).not.toContain(ids.draft);
+
+    for (const uid of [ids.ownerA, ids.managerA]) {
+      const visible = (await as(uid, 'select id from schedule_records')).rows.map((row) => row.id);
+      expect(visible).toEqual(expect.arrayContaining([ids.published, ids.draft]));
+    }
+  });
+
+  it('hides coworkers\' phone and email from staff, but not their own', async () => {
+    const coworker = await as(ids.staffA, 'select contact, email from employees where id = $1', [ids.empA]);
+    expect(coworker.rows).toEqual([]);
+
+    const own = await as(ids.staffA, 'select id, contact from employees');
+    expect(own.rows.map((row) => row.id)).toEqual([ids.empStaff]);
+
+    const manager = await as(ids.managerA, 'select contact from employees where id = $1', [ids.empA]);
+    expect(manager.rows).toEqual([{ contact: '555-0199' }]);
+  });
+
+  it('gives staff a directory of coworkers without contact details', async () => {
+    const directory = await as(ids.staffA, 'select * from employee_directory');
+    expect(directory.ok, directory.error).toBe(true);
+
+    const visible = directory.rows.map((row) => row.id);
+    expect(visible).toEqual(expect.arrayContaining([ids.empA, ids.empStaff]));
+    expect(visible).not.toContain(ids.empA2); // another location
+    expect(visible).not.toContain(ids.empB); // another business
+    expect(Object.keys(directory.rows[0]).sort()).toEqual(['id', 'location_id', 'name', 'org_id', 'roles', 'status']);
+
+    expect((await as(ids.staffA, 'select contact from employee_directory')).ok).toBe(false);
+  });
+
+  it('keeps the directory inside the caller\'s business', async () => {
+    const ownerB = (await as(ids.ownerB, 'select id from employee_directory')).rows.map((row) => row.id);
+    expect(ownerB).toEqual([ids.empB]);
+
+    expect((await as(ids.stranger, 'select id from employee_directory')).rows).toEqual([]);
+    expect((await as(null, 'select id from employee_directory')).ok).toBe(false);
+  });
+
+  it('shows staff only their own availability', async () => {
+    const staff = (await as(ids.staffA, 'select employee_id from employee_availability')).rows.map((row) => row.employee_id);
+    expect(staff).toEqual([ids.empStaff]);
+
+    const manager = (await as(ids.managerA, 'select employee_id from employee_availability')).rows.map((row) => row.employee_id);
+    expect(manager).toEqual(expect.arrayContaining([ids.empA, ids.empStaff]));
+  });
+
+  it('still lets staff save their own availability', async () => {
+    const saved = await as(
+      ids.staffA,
+      "insert into employee_availability (employee_id, org_id, availability) values ($1, $2, '{\"Monday\": [\"sh_open\"]}') on conflict (employee_id) do update set availability = excluded.availability",
+      [ids.empStaff, ids.orgA],
+    );
+    expect(saved.ok, saved.error).toBe(true);
+  });
+});
+
+describe('shift definitions (0011, 0012)', () => {
+  it('starts every new location with Open, Mid and Close', async () => {
+    const { shift_defs: defs } = await one('select shift_defs from locations where id = $1', [ids.la1]);
+    expect(defs.map((def) => [def.id, def.name])).toEqual([['sh_open', 'Open'], ['sh_mid', 'Mid'], ['sh_close', 'Close']]);
+  });
+
+  it('copies shift definitions when the owner creates a location from another', async () => {
+    await one(
+      `update locations set shift_defs = '[{"id": "sh_custom", "name": "Brunch", "start": "09:00", "end": ""}]' where id = $1 returning id`,
+      [ids.la2],
+    );
+    const created = await as(ids.ownerA, "select create_location($1, 'Copy', $2) as id", [ids.orgA, ids.la2]);
+    expect(created.ok, created.error).toBe(true);
+
+    const { shift_defs: defs } = await one('select shift_defs from locations where id = $1', [created.rows[0].id]);
+    expect(defs).toEqual([{ id: 'sh_custom', name: 'Brunch', start: '09:00', end: '' }]);
+  });
+
+  it('removes the old name-keyed columns', async () => {
+    const { rows } = await db.query(
+      "select table_name, column_name from information_schema.columns where column_name in ('shift_types', 'shift_times')",
+    );
+    expect(rows).toEqual([]);
   });
 });

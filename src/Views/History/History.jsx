@@ -6,6 +6,7 @@ import {
   calculateScheduleReview,
   coverageStatus,
   getOpenDays,
+  getShiftName,
   getShiftTypes,
   normalizeOperatingHours,
   useAppState,
@@ -374,7 +375,7 @@ export const History = () => {
                         {row.byDay[day].length ? (
                           <div className="history__assignment-chip-row">
                             {row.byDay[day].map((shift) => (
-                              <span key={shift} className="history__assignment-chip">{shift}</span>
+                              <span key={shift} className="history__assignment-chip">{getShiftName(settings, shift)}</span>
                             ))}
                           </div>
                         ) : (

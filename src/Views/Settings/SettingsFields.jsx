@@ -1,10 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { Button, CoverageHeatmap, DayHoursRow, InputField } from '../../Components';
-import { DAYS } from '../../state/AppState';
+import { createShiftId, DAYS, getShiftTypes } from '../../state/AppState';
 
 const emptyCoverageRow = (shiftTypes) => Object.fromEntries(shiftTypes.map((shift) => [shift, 0]));
 const WEEKEND = ['Saturday', 'Sunday'];
+
+// Why a shift's name can't be saved as typed, or '' if it can.
+const shiftNameError = (shiftDefs, shiftDef) => {
+  const name = shiftDef.name.trim();
+
+  if (!name) {
+    return 'Give this shift a name.';
+  }
+
+  return shiftDefs.some((other) => other.id !== shiftDef.id && other.name.trim() === name)
+    ? 'Another shift already has this name.'
+    : '';
+};
 
 // Owns the draft-settings form and every mutator for it — shared by the
 // Settings page (all sections visible, one big save bar) and the setup
@@ -19,12 +32,13 @@ export const useSettingsForm = (state) => {
   const [newTeamRole, setNewTeamRole] = useState('');
 
   const derivedWeekEnd = form.weekStartsOn ? DAYS[(DAYS.indexOf(form.weekStartsOn) + 6) % DAYS.length] : '';
+  const formShiftIds = getShiftTypes(form);
 
   // One role's total headcount across the open week.
   const coverageTotalFor = (role) =>
     DAYS.reduce((total, day) => (
       form.operatingHours?.[day]?.isOpen
-        ? total + form.shiftTypes.reduce((dayTotal, shift) => dayTotal + (Number(form.roleCoverage?.[role]?.[day]?.[shift]) || 0), 0)
+        ? total + formShiftIds.reduce((dayTotal, shift) => dayTotal + (Number(form.roleCoverage?.[role]?.[day]?.[shift]) || 0), 0)
         : total
     ), 0);
 
@@ -48,98 +62,77 @@ export const useSettingsForm = (state) => {
   }, [state.settings]);
 
   const workspaceDirty = ['businessName', 'locationName'].some((field) => form[field] !== state.settings[field]);
-  const shiftsDirty = JSON.stringify(form.shiftTypes) !== JSON.stringify(state.settings.shiftTypes)
-    || JSON.stringify(form.shiftTimes ?? {}) !== JSON.stringify(state.settings.shiftTimes ?? {});
+  const shiftsDirty = JSON.stringify(form.shiftDefs) !== JSON.stringify(state.settings.shiftDefs);
+  const shiftNamesValid = (form.shiftDefs ?? []).every((shiftDef) => !shiftNameError(form.shiftDefs, shiftDef));
   const rolesDirty = JSON.stringify(form.teamRoles) !== JSON.stringify(state.settings.teamRoles);
   const coverageDirty = JSON.stringify(form.roleCoverage ?? {}) !== JSON.stringify(state.settings.roleCoverage ?? {});
   const schedulingDirty = form.weekStartsOn !== state.settings.weekStartsOn;
   const hoursDirty = JSON.stringify(form.operatingHours) !== JSON.stringify(state.settings.operatingHours);
   const isDirty = workspaceDirty || shiftsDirty || rolesDirty || coverageDirty || schedulingDirty || hoursDirty;
-  const canSave = isDirty && !(schedulingDirty && !form.weekStartsOn);
+  const canSave = isDirty && shiftNamesValid && !(schedulingDirty && !form.weekStartsOn);
 
   const updateForm = (field, value) => {
     setJustSaved(false);
     setForm((currentForm) => ({ ...currentForm, [field]: value }));
   };
 
-  const addShiftType = () => {
-    const nextShiftType = newShiftType.trim();
+  const updateShiftDefs = (update) => {
+    setJustSaved(false);
+    setForm((currentForm) => ({ ...currentForm, shiftDefs: update(currentForm.shiftDefs ?? []) }));
+  };
 
-    if (!nextShiftType || form.shiftTypes.includes(nextShiftType)) {
+  const updateShiftDef = (shiftId, update) =>
+    updateShiftDefs((shiftDefs) => shiftDefs.map((shiftDef) => (shiftDef.id === shiftId ? update(shiftDef) : shiftDef)));
+
+  const addShiftType = () => {
+    const name = newShiftType.trim();
+
+    if (!name || (form.shiftDefs ?? []).some((shiftDef) => shiftDef.name.trim() === name)) {
       return;
     }
 
-    setJustSaved(false);
-    setForm((currentForm) => ({
-      ...currentForm,
-      shiftTypes: [...currentForm.shiftTypes, nextShiftType],
-      shiftTimes: { ...(currentForm.shiftTimes ?? {}), [nextShiftType]: { startTime: '', endTime: '' } },
-    }));
+    updateShiftDefs((shiftDefs) => [...shiftDefs, { id: createShiftId(), name, start: '', end: '' }]);
     setNewShiftType('');
   };
 
-  const removeShiftType = (shiftTypeToRemove) => {
-    if (form.shiftTypes.length <= 1) {
+  const removeShiftType = (shiftId) => {
+    if ((form.shiftDefs ?? []).length <= 1) {
       return;
     }
 
-    setJustSaved(false);
-    setForm((currentForm) => {
-      const { [shiftTypeToRemove]: _removed, ...remainingTimes } = currentForm.shiftTimes ?? {};
-
-      return {
-        ...currentForm,
-        shiftTypes: currentForm.shiftTypes.filter((shiftType) => shiftType !== shiftTypeToRemove),
-        shiftTimes: remainingTimes,
-      };
-    });
+    updateShiftDefs((shiftDefs) => shiftDefs.filter((shiftDef) => shiftDef.id !== shiftId));
   };
 
-  // Optional per-label time range — an empty field just means "no time set".
-  const updateShiftTime = (label, field, value) => {
-    setJustSaved(false);
-    setForm((currentForm) => ({
-      ...currentForm,
-      shiftTimes: {
-        ...(currentForm.shiftTimes ?? {}),
-        [label]: {
-          startTime: '',
-          endTime: '',
-          ...(currentForm.shiftTimes?.[label] ?? {}),
-          [field]: value,
-        },
-      },
-    }));
-  };
+  // Renaming keeps the id, so every schedule, past ones included, shows the
+  // new name.
+  const renameShift = (shiftId, name) => updateShiftDef(shiftId, (shiftDef) => ({ ...shiftDef, name }));
 
-  // A per-day override for one shift's hours. The field starts from the
-  // base time (not blank — see ShiftTypesFields, which pre-fills the same
-  // way), so editing just one field keeps the other at whatever's currently
-  // in effect. Once both fields match the base time again, the override is
-  // dropped rather than kept as a no-op copy of it.
-  const updateShiftDayTime = (label, day, field, value) => {
-    setJustSaved(false);
-    setForm((currentForm) => {
-      const entry = currentForm.shiftTimes?.[label] ?? { startTime: '', endTime: '' };
-      const byDay = { ...(entry.byDay ?? {}) };
-      const current = byDay[day] ?? { startTime: entry.startTime ?? '', endTime: entry.endTime ?? '' };
+  // `field` is 'start' or 'end'. Both are optional; an empty field just
+  // means "no time set".
+  const updateShiftTime = (shiftId, field, value) =>
+    updateShiftDef(shiftId, (shiftDef) => ({ ...shiftDef, [field]: value }));
+
+  // A day whose times differ from the usual ones. The fields start from the
+  // usual times (not blank — see ShiftTypesFields, which pre-fills the same
+  // way), so editing one field keeps the other at whatever's in effect.
+  // Once both match the usual times again, the day is dropped rather than
+  // kept as a no-op copy.
+  const updateShiftDayTime = (shiftId, day, field, value) =>
+    updateShiftDef(shiftId, (shiftDef) => {
+      const byDay = { ...(shiftDef.byDay ?? {}) };
+      const current = byDay[day] ?? { start: shiftDef.start ?? '', end: shiftDef.end ?? '' };
       const nextDay = { ...current, [field]: value };
 
-      if (nextDay.startTime === (entry.startTime ?? '') && nextDay.endTime === (entry.endTime ?? '')) {
+      if (nextDay.start === (shiftDef.start ?? '') && nextDay.end === (shiftDef.end ?? '')) {
         delete byDay[day];
       } else {
         byDay[day] = nextDay;
       }
 
-      return {
-        ...currentForm,
-        shiftTimes: {
-          ...(currentForm.shiftTimes ?? {}),
-          [label]: { startTime: '', endTime: '', ...entry, byDay },
-        },
-      };
+      const { byDay: _previous, ...rest } = shiftDef;
+
+      return Object.keys(byDay).length ? { ...rest, byDay } : rest;
     });
-  };
 
   const addTeamRole = () => {
     const nextTeamRole = newTeamRole.trim();
@@ -173,14 +166,14 @@ export const useSettingsForm = (state) => {
 
     setCoverageGrid(role, {
       ...currentGrid,
-      [day]: { ...emptyCoverageRow(form.shiftTypes), ...(currentGrid[day] ?? {}), [shift]: value },
+      [day]: { ...emptyCoverageRow(formShiftIds), ...(currentGrid[day] ?? {}), [shift]: value },
     });
   };
 
   // Copies one day's targets, every role, onto the rest of the week.
   const applyDayCoverageToAllDays = (sourceDay) => {
     updateForm('roleCoverage', Object.fromEntries(form.teamRoles.map((role) => {
-      const sourceRow = { ...emptyCoverageRow(form.shiftTypes), ...(form.roleCoverage?.[role]?.[sourceDay] ?? {}) };
+      const sourceRow = { ...emptyCoverageRow(formShiftIds), ...(form.roleCoverage?.[role]?.[sourceDay] ?? {}) };
 
       return [role, Object.fromEntries(DAYS.map((day) => [day, { ...sourceRow }]))];
     })));
@@ -240,8 +233,10 @@ export const useSettingsForm = (state) => {
     isDirty,
     canSave,
     updateForm,
+    shiftNamesValid,
     addShiftType,
     removeShiftType,
+    renameShift,
     updateShiftTime,
     updateShiftDayTime,
     addTeamRole,
@@ -265,45 +260,54 @@ export const WorkspaceDetailsFields = ({ f }) => (
 export const ShiftTypesFields = ({ f }) => (
   <>
     <div className="settings__shift-list">
-      {f.form.shiftTypes.map((shiftType) => {
-        const times = f.form.shiftTimes?.[shiftType] ?? { startTime: '', endTime: '' };
+      {(f.form.shiftDefs ?? []).map((shiftDef) => {
+        const label = shiftDef.name.trim() || 'this';
+        const nameError = shiftNameError(f.form.shiftDefs, shiftDef);
 
         return (
-          <div key={shiftType} className="settings__shift-row">
+          <div key={shiftDef.id} className="settings__shift-row">
             <div className="settings__shift-row-head">
-              <strong>{shiftType}</strong>
+              <input
+                type="text"
+                className="settings__shift-name"
+                aria-label="Shift name"
+                aria-invalid={Boolean(nameError)}
+                value={shiftDef.name}
+                onChange={(event) => f.renameShift(shiftDef.id, event.target.value)}
+              />
               <button
                 type="button"
                 className="settings__shift-remove"
-                onClick={() => f.removeShiftType(shiftType)}
-                disabled={f.form.shiftTypes.length <= 1}
-                aria-label={`Remove ${shiftType} shift type`}
+                onClick={() => f.removeShiftType(shiftDef.id)}
+                disabled={f.form.shiftDefs.length <= 1}
+                aria-label={`Remove ${label} shift type`}
               >
                 <i className="fas fa-xmark" aria-hidden="true" />
               </button>
             </div>
+            {nameError && <p className="settings__field-warning">{nameError}</p>}
 
             <div className="settings__shift-row-times">
               <div className="settings__shift-time">
-                <label htmlFor={`${shiftType}-shift-start`}>Start</label>
+                <label htmlFor={`${shiftDef.id}-shift-start`}>Start</label>
                 <input
-                  id={`${shiftType}-shift-start`}
+                  id={`${shiftDef.id}-shift-start`}
                   type="time"
                   min="00:00"
                   max="23:59"
-                  value={times.startTime ?? ''}
-                  onChange={(event) => f.updateShiftTime(shiftType, 'startTime', event.target.value)}
+                  value={shiftDef.start ?? ''}
+                  onChange={(event) => f.updateShiftTime(shiftDef.id, 'start', event.target.value)}
                 />
               </div>
               <div className="settings__shift-time">
-                <label htmlFor={`${shiftType}-shift-end`}>End</label>
+                <label htmlFor={`${shiftDef.id}-shift-end`}>End (optional)</label>
                 <input
-                  id={`${shiftType}-shift-end`}
+                  id={`${shiftDef.id}-shift-end`}
                   type="time"
                   min="00:00"
                   max="23:59"
-                  value={times.endTime ?? ''}
-                  onChange={(event) => f.updateShiftTime(shiftType, 'endTime', event.target.value)}
+                  value={shiftDef.end ?? ''}
+                  onChange={(event) => f.updateShiftTime(shiftDef.id, 'end', event.target.value)}
                 />
               </div>
             </div>
@@ -315,7 +319,7 @@ export const ShiftTypesFields = ({ f }) => (
               </p>
               <div className="settings__shift-days-grid">
                 {DAYS.map((day) => {
-                  const dayTimes = times.byDay?.[day] ?? { startTime: times.startTime ?? '', endTime: times.endTime ?? '' };
+                  const dayTimes = shiftDef.byDay?.[day] ?? { start: shiftDef.start ?? '', end: shiftDef.end ?? '' };
 
                   return (
                     <div key={day} className="settings__shift-days-row">
@@ -324,17 +328,17 @@ export const ShiftTypesFields = ({ f }) => (
                         type="time"
                         min="00:00"
                         max="23:59"
-                        aria-label={`${shiftType} ${day} start time`}
-                        value={dayTimes.startTime ?? ''}
-                        onChange={(event) => f.updateShiftDayTime(shiftType, day, 'startTime', event.target.value)}
+                        aria-label={`${label} ${day} start time`}
+                        value={dayTimes.start ?? ''}
+                        onChange={(event) => f.updateShiftDayTime(shiftDef.id, day, 'start', event.target.value)}
                       />
                       <input
                         type="time"
                         min="00:00"
                         max="23:59"
-                        aria-label={`${shiftType} ${day} end time`}
-                        value={dayTimes.endTime ?? ''}
-                        onChange={(event) => f.updateShiftDayTime(shiftType, day, 'endTime', event.target.value)}
+                        aria-label={`${label} ${day} end time (optional)`}
+                        value={dayTimes.end ?? ''}
+                        onChange={(event) => f.updateShiftDayTime(shiftDef.id, day, 'end', event.target.value)}
                       />
                     </div>
                   );
@@ -395,15 +399,16 @@ export const CoverageTargetsFields = ({ f }) => {
   const [picked, setPicked] = useState(null);
   const openDays = DAYS.filter((day) => f.form.operatingHours?.[day]?.isOpen);
   // Start on the first open day's first shift so the editor is never empty.
-  const selected = picked && openDays.includes(picked.day) && f.form.shiftTypes.includes(picked.shift)
+  const shiftIds = getShiftTypes(f.form);
+  const selected = picked && openDays.includes(picked.day) && shiftIds.includes(picked.shift)
     ? picked
-    : (openDays.length && f.form.shiftTypes.length ? { day: openDays[0], shift: f.form.shiftTypes[0] } : null);
+    : (openDays.length && shiftIds.length ? { day: openDays[0], shift: shiftIds[0] } : null);
 
   return (
     <>
       <CoverageHeatmap
         settings={f.form}
-        shiftTypes={f.form.shiftTypes}
+        shiftTypes={shiftIds}
         roles={f.form.teamRoles}
         operatingHours={f.form.operatingHours}
         coverage={f.form.roleCoverage}

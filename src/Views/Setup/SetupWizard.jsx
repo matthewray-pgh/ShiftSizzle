@@ -230,7 +230,7 @@ export const SetupWizard = () => {
     const result = await requestTunedCoverage(supabase, {
       templateLabel: getSetupTemplate(templateId)?.label || settings.businessName || 'A small business',
       roles: f.form.teamRoles,
-      shiftTypes: f.form.shiftTypes,
+      shiftDefs: f.form.shiftDefs ?? [],
       note,
       currentSettings: settings,
     });
@@ -466,7 +466,7 @@ export const SetupWizard = () => {
 
           <div className="setup__actions">
             <button type="button" className="button-outline" onClick={goBack}>Back</button>
-            <Button type="button" onClick={commitAndAdvance} disabled={f.form.shiftTypes.length === 0}>Continue</Button>
+            <Button type="button" onClick={commitAndAdvance} disabled={(f.form.shiftDefs ?? []).length === 0 || !f.shiftNamesValid}>Continue</Button>
           </div>
         </ContentPanel>
       )}

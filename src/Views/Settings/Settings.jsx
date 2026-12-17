@@ -81,8 +81,7 @@ export const Settings = () => {
     const payload = copySettings && currentLocation
       ? {
           name,
-          shiftTypes: currentLocation.shiftTypes,
-          shiftTimes: currentLocation.shiftTimes,
+          shiftDefs: currentLocation.shiftDefs,
           teamRoles: currentLocation.teamRoles,
           roleCoverage: currentLocation.roleCoverage,
           weekStartsOn: currentLocation.weekStartsOn,

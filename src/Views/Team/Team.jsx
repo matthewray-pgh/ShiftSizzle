@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { Button, ContentPanel, InputField, StatusBadge } from '../../Components';
-import { DAYS, getOpenDays, getShiftTypes, getTeamRoles, useAppState } from '../../state/AppState';
+import { DAYS, getOpenDays, getShiftName, getShiftTypes, getTeamRoles, useAppState } from '../../state/AppState';
 import { useAuth } from '../../state/AuthState';
 import { supabase } from '../../lib/supabaseClient';
 import {
@@ -646,7 +646,7 @@ export const Team = () => {
           <span
             key={`${idPrefix}-${day}`}
             className={`team__availability-strip-day ${shifts.length ? 'is-available' : ''}`.trim()}
-            title={`${day}: ${shifts.length ? shifts.join(', ') : 'Unavailable'}`}
+            title={`${day}: ${shifts.length ? shifts.map((shift) => getShiftName(settings, shift)).join(', ') : 'Unavailable'}`}
             aria-hidden="true"
           >
             {short}
@@ -664,7 +664,7 @@ export const Team = () => {
             <h2>Team roster</h2>
             <p>Search, filter, and manage your team below.</p>
           </div>
-          {hasEmployees && (
+          {hasEmployees && canManageTeam && (
             <div className="team__control-actions">
               <div className="team__downloads-menu" ref={rosterActionsMenuRef}>
                 <Button
@@ -692,45 +692,39 @@ export const Team = () => {
                       </span>
                       Export roster
                     </button>
-                    {canManageTeam && (
-                      <button
-                        type="button"
-                        className="team__downloads-menu-item"
-                        onClick={openImportModal}
-                        role="menuitem"
-                      >
-                        <span className="team__action-icon" aria-hidden="true">
-                          <i className="fas fa-file-import" />
-                        </span>
-                        Import roster
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className="team__downloads-menu-item"
+                      onClick={openImportModal}
+                      role="menuitem"
+                    >
+                      <span className="team__action-icon" aria-hidden="true">
+                        <i className="fas fa-file-import" />
+                      </span>
+                      Import roster
+                    </button>
                   </div>
                 )}
               </div>
-              {canManageTeam && (
-                <Button
-                  onClick={openCreateModal}
-                  className="team__primary-action"
-                >
-                  <span className="team__action-icon" aria-hidden="true">
-                    <i className="fas fa-plus" />
-                  </span>
-                  Add Employee
-                </Button>
-              )}
-              {canManageTeam && (
-                <Button
-                  type="button"
-                  onClick={openScanModal}
-                  className="team__toolbar-action team__toolbar-action--secondary"
-                >
-                  <span className="team__action-icon" aria-hidden="true">
-                    <i className="fas fa-camera" />
-                  </span>
-                  Add via Scan
-                </Button>
-              )}
+              <Button
+                onClick={openCreateModal}
+                className="team__primary-action"
+              >
+                <span className="team__action-icon" aria-hidden="true">
+                  <i className="fas fa-plus" />
+                </span>
+                Add Employee
+              </Button>
+              <Button
+                type="button"
+                onClick={openScanModal}
+                className="team__toolbar-action team__toolbar-action--secondary"
+              >
+                <span className="team__action-icon" aria-hidden="true">
+                  <i className="fas fa-camera" />
+                </span>
+                Add via Scan
+              </Button>
             </div>
           )}
           {canManageTeam && hasEmployees && (
@@ -928,19 +922,25 @@ export const Team = () => {
                   {emp.title && emp.roles.length > 0 && <span className="team__member-role-sep" aria-hidden="true">&middot;</span>}
                   <span className="team__member-role">{emp.roles.join(', ')}</span>
                 </div>
-                <div className="team__member-contact-row">
-                  <div className="team__member-contact">
-                    <i className="fas fa-phone" aria-hidden="true" />
-                    {emp.contact || 'N/A'}
-                  </div>
-                  <div className="team__member-email">
-                    <i className="fas fa-envelope" aria-hidden="true" />
-                    {emp.email || 'N/A'}
-                  </div>
-                </div>
-                <div className="team__member-availability-row">
-                  {renderAvailabilityStrip(emp.availability, `card-${emp.id}`)}
-                </div>
+                {/* Staff don't receive coworkers' contact details or
+                    availability (migration 0011), so neither is shown. */}
+                {canManageTeam && (
+                  <>
+                    <div className="team__member-contact-row">
+                      <div className="team__member-contact">
+                        <i className="fas fa-phone" aria-hidden="true" />
+                        {emp.contact || 'N/A'}
+                      </div>
+                      <div className="team__member-email">
+                        <i className="fas fa-envelope" aria-hidden="true" />
+                        {emp.email || 'N/A'}
+                      </div>
+                    </div>
+                    <div className="team__member-availability-row">
+                      {renderAvailabilityStrip(emp.availability, `card-${emp.id}`)}
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </ContentPanel>
@@ -953,10 +953,14 @@ export const Team = () => {
                   <th>Name</th>
                   <th>Role(s)</th>
                   <th>Status</th>
-                  <th>Contact</th>
-                  <th>Shifts / Week</th>
-                  <th>Availability</th>
-                  <th>Actions</th>
+                  {canManageTeam && (
+                    <>
+                      <th>Contact</th>
+                      <th>Shifts / Week</th>
+                      <th>Availability</th>
+                      <th>Actions</th>
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -973,34 +977,36 @@ export const Team = () => {
                     </td>
                     <td>{employee.roles.join(', ')}</td>
                     <td className="team__table-status">{renderStatusBadge(employee.status)}</td>
-                    <td>
-                      <div className="team__table-contact">
-                        <i className="fas fa-phone" aria-hidden="true" />
-                        {employee.contact || 'N/A'}
-                      </div>
-                      <div className="team__table-subtitle">
-                        <i className="fas fa-envelope" aria-hidden="true" />
-                        {employee.email || 'N/A'}
-                      </div>
-                    </td>
-                    <td className="team__table-shifts">{formatShiftsPerWeek(employee.shiftsPerWeek)}</td>
-                    <td className="team__table-availability">
-                      {renderAvailabilityStrip(employee.availability, `table-${employee.id}`)}
-                    </td>
-                    <td>
-                      {canManageTeam && (
-                        <div className="team__table-actions">
-                          <button
-                            type="button"
-                            className="team__edit-link"
-                            onClick={() => openEditModal(employee)}
-                          >
-                            <i className="fas fa-pen" aria-hidden="true" />
-                            Edit
-                          </button>
-                        </div>
-                      )}
-                    </td>
+                    {canManageTeam && (
+                      <>
+                        <td>
+                          <div className="team__table-contact">
+                            <i className="fas fa-phone" aria-hidden="true" />
+                            {employee.contact || 'N/A'}
+                          </div>
+                          <div className="team__table-subtitle">
+                            <i className="fas fa-envelope" aria-hidden="true" />
+                            {employee.email || 'N/A'}
+                          </div>
+                        </td>
+                        <td className="team__table-shifts">{formatShiftsPerWeek(employee.shiftsPerWeek)}</td>
+                        <td className="team__table-availability">
+                          {renderAvailabilityStrip(employee.availability, `table-${employee.id}`)}
+                        </td>
+                        <td>
+                          <div className="team__table-actions">
+                            <button
+                              type="button"
+                              className="team__edit-link"
+                              onClick={() => openEditModal(employee)}
+                            >
+                              <i className="fas fa-pen" aria-hidden="true" />
+                              Edit
+                            </button>
+                          </div>
+                        </td>
+                      </>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -1183,9 +1189,9 @@ export const Team = () => {
                                     className={`team__shift-chip ${dayAvailability.includes(shift) ? 'is-active' : ''}`.trim()}
                                     onClick={() => toggleAvailabilityShift(day, shift)}
                                     aria-pressed={dayAvailability.includes(shift)}
-                                    aria-label={`${day} ${shift}`}
+                                    aria-label={`${day} ${getShiftName(settings, shift)}`}
                                   >
-                                    {shift}
+                                    {getShiftName(settings, shift)}
                                   </button>
                                 ))}
                               </div>

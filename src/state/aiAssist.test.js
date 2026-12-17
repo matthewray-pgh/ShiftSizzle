@@ -28,10 +28,11 @@ const SAMPLE_SETUP = {
 describe('aiSetupToSettingsPayload', () => {
   it('maps the assistant JSON into a settings payload', () => {
     const payload = aiSetupToSettingsPayload(SAMPLE_SETUP);
+    const [open, , bad] = payload.shiftDefs;
 
-    expect(payload.shiftTypes).toEqual(['Open', 'Close', 'Bad']);
-    expect(payload.shiftTimes.Open).toEqual({ startTime: '07:00', endTime: '12:00' });
-    expect(payload.shiftTimes.Bad).toEqual({ startTime: '', endTime: '' });
+    expect(payload.shiftDefs.map((def) => def.name)).toEqual(['Open', 'Close', 'Bad']);
+    expect(open).toEqual({ id: open.id, name: 'Open', start: '07:00', end: '12:00' });
+    expect(bad).toEqual({ id: bad.id, name: 'Bad', start: '', end: '' });
     expect(payload.teamRoles).toEqual(['Barista', 'Shift Lead']);
     expect(payload.weekStartsOn).toBe('Monday');
   });
@@ -46,14 +47,24 @@ describe('aiSetupToSettingsPayload', () => {
     expect(payload.operatingHours.Friday.isOpen).toBe(false);
   });
 
-  it('keeps coverage only for known roles and shifts, expanded to open days', () => {
+  it('keeps coverage only for known roles and shifts, expanded to open days, keyed by shift id', () => {
     const payload = aiSetupToSettingsPayload(SAMPLE_SETUP);
+    const [open, close] = payload.shiftDefs.map((def) => def.id);
 
     // Only shifts the model gave a count for appear here; AppState's
     // normalizeRoleCoverage backfills the rest to 0 when the payload lands.
-    expect(payload.roleCoverage.Barista.Monday).toEqual({ Open: 2, Close: 1 });
-    expect(payload.roleCoverage.Barista.Sunday).toEqual({ Open: 0, Close: 0 });
+    expect(payload.roleCoverage.Barista.Monday).toEqual({ [open]: 2, [close]: 1 });
+    expect(payload.roleCoverage.Barista.Sunday).toEqual({ [open]: 0, [close]: 0 });
     expect(payload.roleCoverage.Ghost).toBeUndefined();
+  });
+
+  it('keeps the id of a shift the business already has under the same name', () => {
+    const payload = aiSetupToSettingsPayload(SAMPLE_SETUP, {
+      shiftDefs: [{ id: 'sh_existing', name: 'Close', start: '', end: '' }],
+    });
+
+    expect(payload.shiftDefs.find((def) => def.name === 'Close').id).toBe('sh_existing');
+    expect(payload.roleCoverage.Barista.Monday.sh_existing).toBe(1);
   });
 
   it('returns null when essentials are missing', () => {
@@ -131,7 +142,12 @@ describe('requestAiSetup', () => {
 });
 
 describe('requestTunedCoverage', () => {
-  const args = { templateLabel: 'Full-service restaurant', roles: ['Server', 'Cook'], shiftTypes: ['Open', 'Close'], note: 'we seat 60' };
+  const args = {
+    templateLabel: 'Full-service restaurant',
+    roles: ['Server', 'Cook'],
+    shiftDefs: [{ id: 'sh_open', name: 'Open' }, { id: 'sh_close', name: 'Close' }],
+    note: 'we seat 60',
+  };
 
   it('keeps only the headcounts for the template\'s own roles and shifts', async () => {
     const supabase = fakeSupabase(async () => ({
@@ -156,7 +172,8 @@ describe('requestTunedCoverage', () => {
     const result = await requestTunedCoverage(supabase, args);
 
     expect(result.ok).toBe(true);
-    expect(result.coverageByRole).toEqual({ Server: { Open: 3, Close: 4 }, Cook: { Open: 2 } });
+    expect(result.coverageByRole).toEqual({ Server: { sh_open: 3, sh_close: 4 }, Cook: { sh_open: 2 } });
+    expect(supabase.functions.invoke.mock.calls[0][1].body.description).toContain('Keep exactly these shift labels: Open, Close.');
     expect(result.summary).toBe('Bumped dinner staffing.');
   });
 
@@ -176,13 +193,14 @@ describe('requestTunedCoverage', () => {
 });
 
 describe('requestAiSchedule', () => {
-  it('normalizes the draft assignments', async () => {
+  it('normalizes the draft assignments, turning shift names back into ids', async () => {
     const supabase = fakeSupabase(async () => ({
       data: {
         ok: true,
         draft: {
           assignments: [
             { employee_id: 'e1', day: 'Monday', shift: 'Open' },
+            { employee_id: 'e2', day: 'Monday', shift: 'Brunch' },
             { employee_id: '', day: 'Monday', shift: 'Open' },
             { day: 'Tuesday', shift: 'Close' },
           ],
@@ -192,10 +210,10 @@ describe('requestAiSchedule', () => {
       error: null,
     }));
 
-    const result = await requestAiSchedule(supabase, { role: 'Barista' });
+    const result = await requestAiSchedule(supabase, { role: 'Barista' }, { shiftDefs: [{ id: 'sh_open', name: 'Open' }] });
 
     expect(result.ok).toBe(true);
-    expect(result.assignments).toEqual([{ employeeId: 'e1', day: 'Monday', shift: 'Open' }]);
+    expect(result.assignments).toEqual([{ employeeId: 'e1', day: 'Monday', shift: 'sh_open' }]);
     expect(result.notes).toBe('Tuesday close is short one.');
   });
 
