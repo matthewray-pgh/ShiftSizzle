@@ -1,0 +1,108 @@
+@use "../../Assets/tokens" as t;
+
+.ss-sheet__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.5);
+  animation: ss-sheet-fade 160ms ease-out;
+}
+
+.ss-sheet {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 560px;
+  max-height: 88vh;
+  background: t.color("page");
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 -12px 32px rgba(15, 23, 42, 0.2);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  animation: ss-sheet-up 200ms ease-out;
+
+  &:focus {
+    outline: none;
+  }
+
+  &__header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: t.space(3);
+    padding: t.space(5) t.space(4) t.space(3);
+  }
+
+  &__heading {
+    min-width: 0;
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: t.color("text");
+  }
+
+  &__subtitle {
+    margin: t.space(1) 0 0;
+    color: t.color("text-muted");
+    font-size: 0.95rem;
+  }
+
+  &__close {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: t.$tap-target;
+    height: t.$tap-target;
+    margin: -8px -8px 0 0;
+    border: none;
+    border-radius: t.radius("pill");
+    background: transparent;
+    color: t.color("text-muted");
+    font-size: 1.2rem;
+    cursor: pointer;
+
+    &:hover {
+      background: t.color("track");
+    }
+  }
+
+  &__body {
+    display: grid;
+    gap: t.space(3);
+    padding: 0 t.space(4) t.space(4);
+    overflow-y: auto;
+  }
+
+  &__footer {
+    display: flex;
+    gap: t.space(3);
+    padding: t.space(3) t.space(4) t.space(4);
+    border-top: 1px solid t.color("border");
+  }
+}
+
+@media (min-width: 701px) {
+  .ss-sheet__backdrop {
+    align-items: center;
+  }
+
+  .ss-sheet {
+    border-radius: 20px;
+  }
+}
+
+@keyframes ss-sheet-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ss-sheet-up {
+  from { transform: translateY(24px); opacity: 0.6; }
+  to { transform: translateY(0); opacity: 1; }
+}

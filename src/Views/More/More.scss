@@ -1,0 +1,11 @@
+@use "../../Assets/tokens" as t;
+
+.more {
+  display: grid;
+  gap: t.space(4);
+  max-width: 640px;
+
+  &__signout.button-outline {
+    width: 100%;
+  }
+}

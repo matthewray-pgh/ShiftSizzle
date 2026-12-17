@@ -83,7 +83,8 @@ describe('Dashboard view', () => {
   it('renders the dashboard page', async () => {
     await renderView(Dashboard);
 
-    expect(screen.getByText('Hello, Jen Ray')).toBeInTheDocument();
+    // The greeting moved to the shell's navy header (Layout), not this view.
+    expect(screen.queryByText('Hello, Jen Ray')).not.toBeInTheDocument();
     expect(screen.getByText('Coverage')).toBeInTheDocument();
     expect(screen.getByText('Shifts scheduled')).toBeInTheDocument();
     expect(screen.getByText('Business Hours')).toBeInTheDocument();
@@ -151,7 +152,7 @@ describe('Dashboard view', () => {
 
     expect(screen.getByText('Shifts scheduled')).toBeInTheDocument();
     const assignedCard = screen.getByText('Shifts scheduled').closest('.dashboard__metric');
-    const openCard = screen.getByText('Open shifts').closest('.dashboard__metric');
+    const openCard = screen.getByText('Spots to fill').closest('.dashboard__metric');
 
     expect(assignedCard.querySelector('.dashboard__metric-value')).toHaveTextContent('1');
     expect(openCard.querySelector('.dashboard__metric-value')).toHaveTextContent('2');
@@ -192,7 +193,7 @@ describe('Dashboard view', () => {
     expect(screen.queryByText('Draft notes for the future week.')).not.toBeInTheDocument();
 
     const assignedCard = screen.getByText('Shifts scheduled').closest('.dashboard__metric');
-    const openCard = screen.getByText('Open shifts').closest('.dashboard__metric');
+    const openCard = screen.getByText('Spots to fill').closest('.dashboard__metric');
 
     expect(assignedCard.querySelector('.dashboard__metric-value')).toHaveTextContent('1');
     expect(openCard.querySelector('.dashboard__metric-value')).toHaveTextContent('0');
@@ -337,7 +338,7 @@ describe('Dashboard view', () => {
 
     // Manager-only content is gone — including the team-scoped summary cards
     expect(screen.queryByText('Shifts scheduled')).not.toBeInTheDocument();
-    expect(screen.queryByText('Open shifts')).not.toBeInTheDocument();
+    expect(screen.queryByText('Spots to fill')).not.toBeInTheDocument();
     expect(screen.queryByText('Needs review')).not.toBeInTheDocument();
     expect(screen.queryByText('Publish Status')).not.toBeInTheDocument();
     expect(screen.queryByText('published')).not.toBeInTheDocument();

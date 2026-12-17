@@ -125,7 +125,7 @@ const MetricTrend = ({ trend }) => {
 export const Dashboard = () => {
   const { state, dispatch } = useAppState();
   const { employees, schedule: liveSchedule, settings } = state;
-  const { user, membership } = useAuth();
+  const { membership } = useAuth();
 
   // Paint the app shell to match the header while this view is mounted.
   useEffect(() => {
@@ -309,7 +309,7 @@ export const Dashboard = () => {
     {
       key: 'open',
       icon: 'fa-triangle-exclamation',
-      label: 'Open shifts',
+      label: 'Spots to fill',
       value: openShiftCount,
       tone: openShiftCount === 0 ? 'positive' : 'warning',
       trend: openShiftCount === 0
@@ -443,7 +443,6 @@ export const Dashboard = () => {
               <span className="dashboard__today-week">{settings.locationName}</span>
             )}
           </p>
-          <h1>Hello, {me?.name ?? user?.email}</h1>
           {!isManager && (
             <p className="dashboard__summary">
               {`Here's what's on the schedule for ${schedule.weekLabel || 'this week'}.`}

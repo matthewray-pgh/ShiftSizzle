@@ -171,7 +171,6 @@ export const History = () => {
     return (
       <div className="history">
         <div className="history__page-intro">
-          <h2>Schedules</h2>
           <p>Every week you&apos;ve saved or published shows up here.</p>
         </div>
         <ContentPanel className="history__empty-state history__empty-state--onboarding">
@@ -196,7 +195,6 @@ export const History = () => {
     return (
       <div className="history" key="list">
         <div className="history__page-intro">
-          <h2>Schedules</h2>
           <p>Every week you&apos;ve saved or published, newest first.</p>
         </div>
         <ContentPanel>

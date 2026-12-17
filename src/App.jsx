@@ -3,7 +3,7 @@ import { ProtectedRoute } from "./Components/ProtectedRoute";
 import { HydrationGate } from "./Components/HydrationGate";
 import { Routes, Route } from "react-router-dom";
 
-import { Dashboard, Scheduler, History, Settings, Team, Account, SetupWizard } from "./Views";
+import { Dashboard, Scheduler, History, Settings, Team, Account, SetupWizard, More, Requests } from "./Views";
 import { SignIn, SignUp, AcceptInvite } from "./Views/Auth";
 
 export default function App() {
@@ -37,8 +37,34 @@ export default function App() {
                       </ProtectedRoute>
                     }
                   />
-                  <Route path="/team" element={<Team />} />
+                  <Route path="/requests" element={<Requests />} />
+                  {/* Staff have no Team tab; send them Home if they type the URL. */}
+                  <Route
+                    path="/team"
+                    element={
+                      <ProtectedRoute allow={["owner", "manager"]}>
+                        <Team />
+                      </ProtectedRoute>
+                    }
+                  />
                   <Route path="/account" element={<Account />} />
+                  {/* Staff's "Me" tab: their account, with Sign out. */}
+                  <Route
+                    path="/me"
+                    element={
+                      <ProtectedRoute allow={["staff"]}>
+                        <Account />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/more"
+                    element={
+                      <ProtectedRoute allow={["owner", "manager"]}>
+                        <More />
+                      </ProtectedRoute>
+                    }
+                  />
                   <Route
                     path="/settings"
                     element={
