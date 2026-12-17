@@ -1,0 +1,36 @@
+@use "../../Assets/tokens" as t;
+
+.ss-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: t.$tap-target;
+  min-width: 0;
+  padding: 0 t.space(3);
+  border: 2px dashed t.color("border-strong");
+  border-radius: t.radius("md");
+  background: t.color("card");
+  color: t.color("text-muted");
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+
+  &.is-on {
+    border-style: solid;
+    border-color: t.color("orange");
+    background: t.color("orange-tint");
+    color: t.color("orange-strong");
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  &__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

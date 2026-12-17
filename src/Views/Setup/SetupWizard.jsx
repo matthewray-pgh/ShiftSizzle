@@ -332,7 +332,6 @@ export const SetupWizard = () => {
   return (
     <div className="setup" data-dir={direction}>
       <div className="setup__head">
-        <h1>Set up your schedule</h1>
         <p>Pick your business type and we'll fill in the hours, roles, and coverage — you review and adjust.</p>
         <ol className="setup__progress" aria-label="Setup progress">
           {STEPS.map((entry, index) => {

@@ -1,4 +1,5 @@
 @use "../../Assets/Styles.scss" as styles;
+@use "../../Assets/tokens" as t;
 
 .input-field {
   margin-bottom: 16px;
@@ -28,10 +29,8 @@
   transition: border-color 160ms ease, box-shadow 160ms ease, background 160ms ease;
 
   &:focus {
-    outline: none;
-    border-color: rgba(255, 107, 53, 0.58);
+    border-color: t.color("orange");
     background: #fff;
-    box-shadow: 0 0 0 4px rgba(255, 107, 53, 0.12);
   }
 }
 
@@ -45,31 +44,25 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  min-height: 44px;
+  min-height: t.$tap-target;
   padding: 10px 20px;
-  background: linear-gradient(135deg, styles.$primary 0%, styles.$secondary 100%);
-  color: white;
+  background: t.color("orange");
+  color: #fff;
   border: 1px solid transparent;
-  border-radius: 10px;
-  box-shadow: 0 12px 24px rgba(232, 90, 36, 0.24);
+  border-radius: t.radius("md");
   cursor: pointer;
   font: inherit;
   font-weight: 700;
-  letter-spacing: 0.01em;
-  transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease;
+  transition: background 160ms ease;
 
   &:hover {
-    transform: translateY(-1px);
-    background: linear-gradient(135deg, styles.$secondary 0%, #cf4b1b 100%);
-    box-shadow: 0 14px 28px rgba(232, 90, 36, 0.28);
+    background: t.color("orange-strong");
   }
 
   &:disabled {
     background: #d8dee8;
-    box-shadow: none;
-    color: rgba(15, 23, 42, 0.42);
+    color: rgba(15, 23, 42, 0.55);
     cursor: not-allowed;
-    transform: none;
   }
 }
 
@@ -78,31 +71,26 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  min-height: 44px;
+  min-height: t.$tap-target;
   padding: 10px 20px;
-  background: rgba(255, 255, 255, 0.96);
-  color: styles.$primary-color;
-  border: 1px solid rgba(203, 213, 225, 0.94);
-  border-radius: 10px;
-  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.06);
+  background: t.color("card");
+  color: t.color("text");
+  border: 1px solid t.color("border-strong");
+  border-radius: t.radius("md");
   cursor: pointer;
   font: inherit;
   font-weight: 700;
-  letter-spacing: 0.01em;
-  transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease, background 160ms ease, color 160ms ease;
+  transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
 
   &:hover {
-    transform: translateY(-1px);
-    border-color: rgba(255, 107, 53, 0.28);
-    background: rgba(255, 247, 242, 0.96);
-    color: styles.$secondary;
+    border-color: t.color("orange-border");
+    background: t.color("orange-tint");
+    color: t.color("orange-strong");
   }
 
   &:disabled {
     border-color: #d8dee8;
-    color: #94a3b8;
-    box-shadow: none;
+    color: #64748b;
     cursor: not-allowed;
-    transform: none;
   }
 }

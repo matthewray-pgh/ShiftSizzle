@@ -1,11 +1,13 @@
 @use "./Styles.scss" as styles;
+@use "./tokens" as t;
 
 :root {
   color-scheme: light;
+  @include t.custom-properties;
   --brand-primary: #{styles.$primary};
   --brand-primary-strong: #{styles.$secondary};
-  --brand-primary-soft: rgba(255, 107, 53, 0.12);
-  --brand-primary-soft-strong: rgba(255, 107, 53, 0.18);
+  --brand-primary-soft: rgba(194, 65, 12, 0.1);
+  --brand-primary-soft-strong: rgba(194, 65, 12, 0.16);
   --brand-navy: #{styles.$primary-color};
   --brand-slate: #{styles.$off-primary-color};
   --brand-surface: #{styles.$primary-background};
@@ -16,13 +18,31 @@
   --brand-info: #{styles.$info};
 }
 
+html {
+  font-family: t.$font-family;
+}
+
+body,
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
 ::selection {
-  background: rgba(255, 107, 53, 0.18);
+  background: rgba(194, 65, 12, 0.18);
   color: styles.$text;
 }
 
 a {
   color: styles.$primary;
+}
+
+// One visible keyboard focus ring everywhere. Mouse and touch focus stay
+// quiet because :focus-visible only matches keyboard-style focus.
+:focus-visible {
+  @include t.focus-ring;
 }
 
 .dashboard__metric,
@@ -105,7 +125,7 @@ a {
 .team__modal-tab.is-active,
 .settings__section-button {
   background: linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-primary-strong) 100%) !important;
-  box-shadow: 0 12px 24px rgba(232, 90, 36, 0.24) !important;
+  box-shadow: 0 12px 24px rgba(154, 52, 18, 0.24) !important;
 }
 
 .team__toolbar-action,
@@ -127,7 +147,7 @@ a {
 .shifts__assignment-chip,
 .shifts__match-item.is-selected {
   background: var(--brand-primary-soft) !important;
-  border-color: rgba(255, 107, 53, 0.22) !important;
+  border-color: rgba(194, 65, 12, 0.22) !important;
   color: var(--brand-primary-strong) !important;
   box-shadow: none !important;
 }
@@ -139,7 +159,7 @@ a {
 .shifts__scheduler-link:hover,
 .shifts__match-item:hover {
   background: var(--brand-primary-soft-strong) !important;
-  border-color: rgba(255, 107, 53, 0.34) !important;
+  border-color: rgba(194, 65, 12, 0.34) !important;
 }
 
 .team__search-shell:focus-within,
@@ -150,8 +170,8 @@ a {
 .scheduler__workflow-step:focus-visible,
 .scheduler__role-select:focus,
 .settings__section-form:has(.settings__dirty-indicator) {
-  border-color: rgba(255, 107, 53, 0.34) !important;
-  box-shadow: 0 0 0 4px rgba(255, 107, 53, 0.1) !important;
+  border-color: rgba(194, 65, 12, 0.34) !important;
+  box-shadow: 0 0 0 4px rgba(194, 65, 12, 0.1) !important;
 }
 
 .team__control-actions-secondary,
@@ -184,13 +204,13 @@ a {
 .scheduler__coverage-state.is-complete,
 .scheduler__publish-readiness.is-ready,
 .settings__saved {
-  color: #b84a1f !important;
+  color: #9a3412 !important;
 }
 
 .team__availability-summary-link,
 .scheduler__coverage-state.is-complete,
 .scheduler__publish-readiness.is-ready {
-  background: rgba(255, 107, 53, 0.12) !important;
+  background: rgba(194, 65, 12, 0.12) !important;
 }
 
 .team__downloads-menu-item:hover,

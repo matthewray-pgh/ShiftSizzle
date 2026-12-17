@@ -1,18 +1,20 @@
-@use "../Assets/Styles.scss" as styles;
+@use "../Assets/tokens" as t;
+
+$tabbar-height: 64px;
+$sidebar-width: 248px;
 
 html {
-  background: styles.$primary-background;
+  background: t.color("page");
 }
 
 body {
   margin: 0;
   padding: 0;
   min-height: 100vh;
-  background:
-    radial-gradient(circle at top left, rgba(255, 107, 53, 0.14), transparent 26%),
-    linear-gradient(180deg, #fffdfb 0%, styles.$primary-background 24%, #f2f6fb 100%);
-  color: styles.$text;
-  font-family: "Avenir Next", "Segoe UI Variable", "Segoe UI", "Helvetica Neue", sans-serif;
+  background: t.color("page");
+  color: t.color("text");
+  font-family: t.$font-family;
+  -webkit-font-smoothing: antialiased;
 }
 
 *,
@@ -35,360 +37,239 @@ body {
 .layout {
   min-height: 100vh;
   display: grid;
-  grid-template-rows: 64px 1fr;
+  grid-template-columns: $sidebar-width minmax(0, 1fr);
 
-  &__header {
-    display: grid;
-    grid-template-columns: 248px minmax(0, 1fr);
-    align-items: stretch;
-    background: transparent;
-  }
-
-  &__brand {
+  // ---- Wide-screen sidebar -------------------------------------------------
+  &__sidebar {
+    position: sticky;
+    top: 0;
     display: flex;
-    background: styles.$primary-color;
+    flex-direction: column;
+    height: 100vh;
+    background: t.color("navy");
     border-right: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   &__brand-link {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    max-width: 100%;
-    padding-left: 20px;
+    min-height: 72px;
+    padding: 0 t.space(5);
     text-decoration: none;
   }
 
   &__brand-logo {
     display: block;
-    width: min(100%, 182px);
+    width: min(100%, 168px);
     height: auto;
-  }
-
-  &__header-main {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 20px;
-    padding: 0 28px;
-    min-width: 0;
-  }
-
-  &__header-main-current-page {
-    min-width: 0;
-    color: styles.$text;
-    font-size: 1.2rem;
-    font-weight: 700;
-    letter-spacing: 0.01em;
-  }
-
-  &__header-main-user {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    justify-content: flex-end;
-  }
-
-  &__header-main-user-label {
-    color: styles.$text-secondary;
-    font-size: 0.82rem;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-
-  &__header-main-user-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    padding: 10px 14px;
-    border: 1px solid rgba(15, 23, 42, 0.1);
-    border-radius: 14px;
-    background: rgba(15, 23, 42, 0.04);
-    color: styles.$text;
-    text-decoration: none;
-    font-size: 0.95rem;
-    font-weight: 600;
-    transition: background 160ms ease, border-color 160ms ease;
-
-    &:hover {
-      background: rgba(15, 23, 42, 0.08);
-      border-color: rgba(15, 23, 42, 0.16);
-    }
-
-    i {
-      color: styles.$primary;
-      font-size: 1rem;
-    }
-  }
-
-  &__header-mobile-actions {
-    display: none;
-    align-items: center;
-    gap: 10px;
-  }
-
-  &__header-icon-button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 40px;
-    height: 40px;
-    border: none;
-    background: transparent;
-    color: #fff7f2;
-    font-size: 1.5rem;
-    text-decoration: none;
-    cursor: pointer;
-    transition: color 160ms ease;
-
-    &:hover,
-    &:focus-visible {
-      color: styles.$primary;
-    }
-  }
-
-
-  &__main {
-    display: grid;
-    grid-template-columns: 248px minmax(0, 1fr);
-    min-height: 0;
-  }
-
-  &__main--content {
-    min-width: 0;
-    padding: 12px 24px 28px;
-  }
-
-  &__sidebar-nav {
-    display: block;
-    min-height: 100%;
-    background:
-      linear-gradient(180deg, #111827 0%, #0f172a 55%, #101a31 100%);
-    border-right: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   &__nav {
     display: grid;
-    gap: 8px;
-    padding: 18px 14px;
+    gap: t.space(1);
+  }
 
-    &--link {
-      position: relative;
-      display: grid;
-      grid-template-columns: 30px minmax(0, 1fr);
-      gap: 12px;
-      align-items: center;
-      min-height: 50px;
-      padding: 0 14px;
-      border: none;
-      border-radius: 10px;
-      background: transparent;
-      color: rgba(248, 250, 252, 0.72);
-      text-decoration: none;
-      font-size: 0.98rem;
-      font-weight: 600;
-      font-family: inherit;
-      width: 100%;
-      text-align: left;
-      cursor: pointer;
-      letter-spacing: 0.01em;
-      transition: background 160ms ease, color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+  &__sidebar-nav {
+    padding: t.space(2) t.space(3);
+  }
 
-      i {
-        font-size: 1.1rem;
-        color: inherit;
-      }
+  &__nav-link {
+    position: relative;
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    gap: t.space(3);
+    align-items: center;
+    min-height: 48px;
+    padding: 0 t.space(3);
+    border-radius: t.radius("md");
+    color: t.color("text-on-dark-muted");
+    text-decoration: none;
+    font-size: 1rem;
+    font-weight: 600;
 
-      .layout__nav-badge {
-        position: absolute;
-        top: 8px;
-        left: 30px;
-        min-width: 18px;
-        height: 18px;
-        padding: 0 5px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        border-radius: 999px;
-        background: styles.$primary;
-        color: #fff;
-        font-size: 0.72rem;
-        font-weight: 600;
-        line-height: 1;
-      }
+    i {
+      font-size: 1.1rem;
+      text-align: center;
+    }
 
-      &::before {
-        content: "";
-        position: absolute;
-        left: 0;
-        top: 10px;
-        bottom: 10px;
-        width: 3px;
-        border-radius: 999px;
-        background: transparent;
-      }
+    &:hover {
+      color: #fff;
+      background: rgba(255, 255, 255, 0.06);
+    }
 
-      &:hover {
-        color: #fff;
-        background: rgba(255, 255, 255, 0.06);
-        transform: translateX(2px);
-      }
-
-      &.active {
-        color: styles.$primary;
-
-        &::before {
-          background: styles.$primary;
-        }
-
-        i {
-          color: styles.$primary;
-        }
-      }
+    // #c2410c is too dark to read on navy, so the sidebar uses the lighter
+    // orange token for its active tab.
+    &.active {
+      color: t.color("orange-on-dark");
+      background: rgba(251, 146, 60, 0.12);
     }
   }
 
-  &__footer {
-    width: 100%;
-    height: 72px;
-    position: fixed;
-    left: 0;
-    bottom: 0;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+  &__nav-badge {
+    position: absolute;
+    top: 6px;
+    left: 30px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: t.radius("pill");
+    background: t.color("orange");
+    color: #fff;
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1;
+  }
 
-    background: rgba(15, 23, 42, 0.96);
-    backdrop-filter: blur(18px);
-    box-shadow: 0 -14px 28px rgba(15, 23, 42, 0.2);
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-    z-index: 100;
+  // ---- Page area -----------------------------------------------------------
+  &__body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
 
-    .layout__nav {
-      height: 100%;
-      padding: 0 4px;
-      // Auto-fit rather than a hardcoded column count — item count varies
-      // (3 for staff, 4 for owner/manager with Settings) — so every column
-      // stays equal-width and full-bleed instead of a fixed grid leaving a
-      // blank slot.
-      grid-auto-flow: column;
-      grid-auto-columns: minmax(0, 1fr);
-      align-items: stretch;
+  &__header {
+    display: flex;
+    align-items: center;
+    gap: t.space(2);
+    min-height: 88px;
+    padding: t.space(4) t.space(6);
+    background: t.color("navy");
+    color: t.color("text-on-dark");
+  }
+
+  &__header-back {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: t.$tap-target;
+    height: t.$tap-target;
+    margin-left: -12px;
+    border-radius: t.radius("pill");
+    color: t.color("text-on-dark");
+    font-size: 1.1rem;
+    text-decoration: none;
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.08);
     }
   }
-}
 
-@media (min-width: 701px) {
-  .layout {
-    &__footer {
-      display: none;
-    }
+  &__header-copy {
+    min-width: 0;
+  }
+
+  &__header-subtitle {
+    margin: 0 0 2px;
+    color: t.color("text-on-dark-muted");
+    font-size: 0.95rem;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__header-title {
+    margin: 0;
+    color: #fff;
+    font-size: 1.75rem;
+    font-weight: 700;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+  }
+
+  &__content {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: t.space(5) t.space(6) t.space(8);
+  }
+
+  // ---- Phone tab bar -------------------------------------------------------
+  &__tabbar {
+    display: none;
   }
 }
 
 @media (max-width: 700px) {
   .layout {
-    grid-template-rows: 56px 1fr;
+    grid-template-columns: minmax(0, 1fr);
+
+    &__sidebar {
+      display: none;
+    }
 
     &__header {
-      grid-template-columns: auto 1fr;
-      align-items: center;
-      height: auto;
-      min-height: 56px;
-      background: styles.$primary-color;
-      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+      min-height: 76px;
+      padding: t.space(4);
     }
 
-    &__brand {
-      justify-content: flex-start;
-      border-right: none;
+    &__header-back {
+      margin-left: -8px;
     }
 
-    &__brand-link {
-      width: auto;
-      margin: 0;
-      padding: 0 0 0 14px;
-      justify-content: flex-start;
+    &__header-title {
+      font-size: 1.6rem;
     }
 
-    &__brand-logo {
-      width: 128px;
+    &__content {
+      padding: t.space(4) t.space(4) calc(#{$tabbar-height} + #{t.space(6)} + env(safe-area-inset-bottom, 0px));
     }
 
-    &__header-main {
-      display: flex;
-      padding: 0 14px 0 6px;
-    }
-
-    &__header-main-current-page {
-      display: none;
-    }
-
-    &__header-main-user {
-      display: none;
-    }
-
-    &__header-mobile-actions {
-      display: flex;
-      margin-left: auto;
-    }
-
-    &__main {
-      grid-template-columns: 1fr;
-      padding-bottom: 82px;
-    }
-
-    &__main--content {
-      padding: 16px 14px 22px;
-    }
-
-    &__sidebar-nav {
-      display: none;
-    }
-
-    &__nav {
+    &__tabbar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 100;
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(0, 1fr);
       gap: 0;
+      min-height: $tabbar-height;
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      background: t.color("card");
+      border-top: 1px solid t.color("border");
+    }
 
-      &--link {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 4px;
-        min-height: 56px;
-        padding: 8px 4px 6px;
-        height: 100%;
-        border-radius: 0;
-        border-top: 3px solid transparent;
-        font-size: 0.68rem;
-        font-weight: 700;
-        color: rgba(248, 250, 252, 0.7);
+    &__tabbar &__nav-link {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      min-height: $tabbar-height;
+      padding: t.space(2) t.space(1);
+      border-radius: 0;
+      color: t.color("text-muted");
+      font-size: 0.78rem;
+      font-weight: 600;
 
-        i {
-          font-size: 1.65rem;
-          margin-bottom: 0;
-        }
-
-        .layout__nav-badge {
-          left: 50%;
-          margin-left: 6px;
-          top: 4px;
-        }
-
-        &::before {
-          display: none;
-        }
-
-        &:hover {
-          transform: none;
-        }
-
-        &.active {
-          color: styles.$primary;
-
-          i {
-            color: styles.$primary;
-          }
-        }
+      i {
+        font-size: 1.3rem;
       }
+
+      &:hover {
+        color: t.color("text");
+        background: transparent;
+      }
+
+      &.active {
+        color: t.color("orange");
+        background: transparent;
+      }
+
+      &:focus-visible {
+        outline-offset: -3px;
+      }
+    }
+
+    &__tabbar &__nav-badge {
+      top: 6px;
+      left: 50%;
+      margin-left: 6px;
     }
   }
 }

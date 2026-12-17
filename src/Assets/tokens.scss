@@ -1,0 +1,100 @@
+// Design tokens: the one shared set of colours, spacing, radius, type and
+// focus ring. Styles.scss maps its older variable names onto these, and
+// BrandTheme.scss emits them as CSS custom properties (--ss-*), so SCSS and
+// plain CSS read the same values.
+//
+// Values stay literal colours (not var()) so SCSS colour functions such as
+// rgba($colour, 0.2) keep working in the page stylesheets.
+
+@use "sass:map";
+
+$colors: (
+  // Brand
+  "navy": #0f172a,
+  "navy-2": #1e293b,
+  "orange": #c2410c,          // primary buttons, links, active tab on white
+  "orange-strong": #9a3412,   // hover / pressed
+  "orange-on-dark": #fb923c,  // orange text or icons on navy (#c2410c is too dark there)
+  "orange-tint": #fff7ed,     // selected chip fill, soft highlights
+  "orange-soft": rgba(194, 65, 12, 0.1),
+  "orange-border": rgba(194, 65, 12, 0.3),
+
+  // Surfaces
+  "page": #f8fafc,
+  "card": #ffffff,
+  "card-band": #f1f5f9,       // grey heading band on a card
+  "track": #e2e8f0,           // segmented switch track
+  "border": #e2e8f0,
+  "border-strong": #cbd5e1,
+
+  // Text
+  "text": #0f172a,
+  "text-muted": #475569,
+  "text-subtle": #64748b,
+  "text-on-dark": #f8fafc,
+  "text-on-dark-muted": #cbd5e1,
+
+  // Status
+  "success": #15803d,
+  "success-bright": #22c55e,
+  "warning": #f59e0b,
+  "danger": #dc2626,
+  "danger-bright": #ef4444,
+  "info": #3b82f6,
+);
+
+$space: (
+  "1": 4px,
+  "2": 8px,
+  "3": 12px,
+  "4": 16px,
+  "5": 20px,
+  "6": 24px,
+  "8": 32px,
+);
+
+$radius: (
+  "sm": 8px,
+  "md": 12px,
+  "lg": 16px,
+  "pill": 999px,
+);
+
+$font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+$tap-target: 44px;
+$focus-ring-color: #2563eb;
+$focus-ring-width: 3px;
+$focus-ring-offset: 2px;
+$breakpoint-wide: 700px;
+
+@function color($name) {
+  @return map.get($colors, $name);
+}
+
+@function space($name) {
+  @return map.get($space, "#{$name}");
+}
+
+@function radius($name) {
+  @return map.get($radius, $name);
+}
+
+@mixin custom-properties {
+  @each $name, $value in $colors {
+    --ss-color-#{$name}: #{$value};
+  }
+  @each $name, $value in $space {
+    --ss-space-#{$name}: #{$value};
+  }
+  @each $name, $value in $radius {
+    --ss-radius-#{$name}: #{$value};
+  }
+  --ss-font-family: #{$font-family};
+  --ss-tap-target: #{$tap-target};
+  --ss-focus-ring: #{$focus-ring-width} solid #{$focus-ring-color};
+}
+
+@mixin focus-ring {
+  outline: $focus-ring-width solid $focus-ring-color;
+  outline-offset: $focus-ring-offset;
+}

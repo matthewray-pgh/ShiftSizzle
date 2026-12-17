@@ -116,7 +116,6 @@ export const Settings = () => {
     <div className="settings">
       <div className="settings__page-header">
         <div className="settings__page-copy">
-          <h2>Workspace settings</h2>
           <p>Defaults for staffing, roles, and hours.</p>
         </div>
       </div>
