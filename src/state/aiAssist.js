@@ -1,4 +1,4 @@
-import { buildShiftDefs, DAYS } from "./AppState";
+import { buildShiftDefs, DAYS, MAX_SHIFTS } from "./AppState";
 import { buildTemplateRoleCoverage, coverageByShiftId } from "./setupTemplates";
 
 // Returned as `error` only when the Edge Function isn't deployed (a 404 from
@@ -67,23 +67,28 @@ export const mapWithConcurrency = async (items, limit, task) => {
 // Map the setup-assistant JSON into the exact settings payload shape
 // `settingsFromTemplate` produces, so `UPDATE_SETTINGS` handles it
 // identically. Returns null if the model left out something essential.
-export const aiSetupToSettingsPayload = (setup, currentSettings = {}) => {
+export const aiSetupToSettingsPayload = (setup, currentSettings = {}, { orgShiftDefs = [] } = {}) => {
   if (!setup || typeof setup !== "object") {
     return null;
   }
 
-  const shiftTypeDefs = (setup.shift_types ?? []).filter((entry) => entry && typeof entry.label === "string" && entry.label.trim());
+  // At most MAX_SHIFTS distinct names, in the order the assistant gave them.
+  const shiftTypeDefs = (setup.shift_types ?? [])
+    .filter((entry) => entry && typeof entry.label === "string" && entry.label.trim())
+    .filter((entry, index, all) => all.findIndex((other) => other.label.trim() === entry.label.trim()) === index)
+    .slice(0, MAX_SHIFTS);
   const shiftNames = [...new Set(shiftTypeDefs.map((entry) => entry.label.trim()))];
 
   if (shiftNames.length === 0) {
     return null;
   }
 
-  // The assistant speaks in shift names; a name the business already has
-  // keeps its id.
+  // The assistant speaks in shift names; buildShiftDefs turns them into ids
+  // (a name used anywhere in the organisation keeps that id).
   const shiftDefs = buildShiftDefs(
     shiftTypeDefs.map((entry) => ({ name: entry.label, start: cleanTime(entry.start_time), end: cleanTime(entry.end_time) })),
     currentSettings.shiftDefs,
+    orgShiftDefs,
   );
 
   const teamRoles = [...new Set((setup.team_roles ?? []).map((role) => `${role}`.trim()).filter(Boolean))];
@@ -132,14 +137,14 @@ export const aiSetupToSettingsPayload = (setup, currentSettings = {}) => {
 // Calls the setup-assistant Edge Function and returns a ready-to-dispatch
 // settings payload, or `{ error }` (AI_UNAVAILABLE when the function isn't
 // there).
-export const requestAiSetup = async (supabase, description, currentSettings = {}) => {
+export const requestAiSetup = async (supabase, description, currentSettings = {}, { orgShiftDefs = [] } = {}) => {
   const { data, error } = await invokeAi(supabase, "setup-assistant", { description }, "Setup generation failed. Try again.");
 
   if (error) {
     return { error };
   }
 
-  const payload = aiSetupToSettingsPayload(data.setup, currentSettings);
+  const payload = aiSetupToSettingsPayload(data.setup, currentSettings, { orgShiftDefs });
 
   if (!payload) {
     return { error: "The generated setup was incomplete — add a bit more detail and try again." };

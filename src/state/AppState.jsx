@@ -120,23 +120,88 @@ export const normalizeShiftDefs = (shiftDefs = []) => {
 
 export const getShiftDefs = (settings = {}) => normalizeShiftDefs(settings.shiftDefs);
 
+// A location's "usual shifts per person per week": a whole number from 1 to
+// 7, 5 when unset. Setup uses it to estimate how many people are needed and
+// as the starting weekly limit for new people; each person's own
+// shiftsPerWeek still wins (migration 0013).
+export const DEFAULT_USUAL_SHIFTS_PER_WEEK = 5;
+
+export const normalizeUsualShiftsPerWeek = (value) => {
+  const number = Math.round(Number(value));
+
+  return Number.isFinite(number) && number >= 1 ? Math.min(7, number) : DEFAULT_USUAL_SHIFTS_PER_WEEK;
+};
+
+export const getUsualShiftsPerWeek = (settings = {}) => normalizeUsualShiftsPerWeek(settings.usualShiftsPerWeek);
+
 // The ids of the current location's shifts, in display order.
 export const getShiftTypes = (settings = {}) => getShiftDefs(settings).map((def) => def.id);
 
 export const getShiftName = (settings = {}, shiftId = "") =>
   getShiftDefs(settings).find((def) => def.id === shiftId)?.name ?? "Removed shift";
 
-// Builds a shift list from named entries ({ name, start?, end?, byDay? }),
-// reusing the id of any existing shift with the same name so data already
-// keyed by it (availability, coverage) stays attached. Used when a template
-// or the setup assistant replaces the shift list.
-export const buildShiftDefs = (entries = [], existingDefs = []) => {
-  const idByName = new Map(normalizeShiftDefs(existingDefs).map((def) => [def.name, def.id]));
+// The most shifts a location can have (setup and Settings both cap at this).
+export const MAX_SHIFTS = 5;
 
-  return normalizeShiftDefs(entries.map((entry) => {
+// True while a location still has exactly the starting Open, Mid and Close
+// (same ids, same names, same order) — i.e. nobody has renamed, added or
+// removed a shift yet. Times don't matter.
+const hasUntouchedDefaultShifts = (shiftDefs) => {
+  const defs = normalizeShiftDefs(shiftDefs);
+
+  return defs.length === DEFAULT_SHIFT_DEFS.length
+    && defs.every((def, index) => def.id === DEFAULT_SHIFT_DEFS[index].id && def.name === DEFAULT_SHIFT_DEFS[index].name);
+};
+
+// Every shift definition across the organisation's locations, for
+// buildShiftDefs' `orgDefs`.
+export const getOrgShiftDefs = (state = {}) => [
+  ...(state.locations ?? []).flatMap((location) => location.shiftDefs ?? []),
+  ...(state.settings?.shiftDefs ?? []),
+];
+
+// Builds a shift list from named entries ({ id?, name, start?, end?,
+// byDay? }). Used when a template, the setup assistant or the setup wizard
+// replaces a location's shift list. Each entry's id, first match wins:
+//   1. the entry's own id (an existing shift being renamed keeps its id);
+//   2. a shift with the same name at this location (`existingDefs`);
+//   3. a shift with the same name anywhere in the organisation (`orgDefs`),
+//      so "Opening" means the same shift at every location;
+//   4. while this location still has the untouched Open, Mid and Close, the
+//      default id in the same position (sh_open, sh_mid, sh_close — what
+//      create_location gives a new location), so renaming them during setup
+//      keeps the ids the database started with;
+//   5. a new id.
+// An id is never used twice in one list.
+export const buildShiftDefs = (entries = [], existingDefs = [], orgDefs = []) => {
+  const byName = (defs) => {
+    const map = new Map();
+    (Array.isArray(defs) ? defs : []).forEach((def) => {
+      const name = `${def?.name ?? ""}`.trim();
+      const id = typeof def?.id === "string" ? def.id.trim() : "";
+      if (name && id && !map.has(name)) map.set(name, id);
+    });
+    return map;
+  };
+  const localIdByName = byName(normalizeShiftDefs(existingDefs));
+  const orgIdByName = byName(orgDefs);
+  const keepDefaultIds = hasUntouchedDefaultShifts(existingDefs);
+  const used = new Set();
+  const take = (id) => {
+    if (!id || used.has(id)) return null;
+    used.add(id);
+    return id;
+  };
+
+  return normalizeShiftDefs(entries.map((entry, index) => {
     const name = `${entry?.name ?? ""}`.trim();
+    const id = take(typeof entry?.id === "string" ? entry.id.trim() : "")
+      ?? take(localIdByName.get(name))
+      ?? take(orgIdByName.get(name))
+      ?? (keepDefaultIds ? take(DEFAULT_SHIFT_IDS[index]) : null)
+      ?? take(createShiftId());
 
-    return { ...entry, name, id: idByName.get(name) ?? createShiftId() };
+    return { ...entry, name, id };
   }));
 };
 
@@ -236,6 +301,7 @@ const normalizeLocation = (location = {}) => {
     roleCoverage: normalizeRoleCoverage(location.roleCoverage, teamRoles, shiftTypes),
     weekStartsOn: DAYS.includes(location.weekStartsOn) ? location.weekStartsOn : "",
     operatingHours: normalizeOperatingHours(location.operatingHours),
+    usualShiftsPerWeek: normalizeUsualShiftsPerWeek(location.usualShiftsPerWeek),
     isArchived: Boolean(location.isArchived),
   };
 };
@@ -251,6 +317,7 @@ const applyLocationToSettings = (settings, location) => ({
   weekStartsOn: location.weekStartsOn,
   operatingHours: location.operatingHours,
   roleCoverage: location.roleCoverage,
+  usualShiftsPerWeek: location.usualShiftsPerWeek,
 });
 
 // The reverse: lifts a (post-normalizeSettings) settings object's
@@ -265,6 +332,7 @@ const applySettingsToLocation = (location, settings) => normalizeLocation({
   weekStartsOn: settings.weekStartsOn,
   operatingHours: settings.operatingHours,
   roleCoverage: settings.roleCoverage,
+  usualShiftsPerWeek: settings.usualShiftsPerWeek,
 });
 
 // The roster visible at the current location: home-rostered there, plus
@@ -1512,6 +1580,7 @@ const normalizeSettings = (settings = {}, schedule = {}) => {
     roleCoverage: normalizeRoleCoverage(normalizedSettings.roleCoverage, resolvedTeamRoles, resolvedShiftTypes),
     weekStartsOn: inferWeekStartsOn(normalizedSettings, schedule),
     operatingHours: normalizeOperatingHours(normalizedSettings.operatingHours),
+    usualShiftsPerWeek: normalizeUsualShiftsPerWeek(normalizedSettings.usualShiftsPerWeek),
   };
 };
 

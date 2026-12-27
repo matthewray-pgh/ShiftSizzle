@@ -193,6 +193,18 @@ body {
   }
 }
 
+.layout--fullscreen {
+  display: block;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: t.color("page");
+}
+
+.layout__fullscreen {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
 @media (max-width: 700px) {
   .layout {
     grid-template-columns: minmax(0, 1fr);
