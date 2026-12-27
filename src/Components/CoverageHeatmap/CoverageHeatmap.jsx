@@ -1,4 +1,4 @@
-import { DAYS, formatShiftLabel, formatShiftTimeRange, getShiftName, getShiftTime } from '../../state/AppState';
+import { formatShiftLabel, getWeekDays, formatShiftTimeRange, getShiftName, getShiftTime } from '../../state/AppState';
 
 import './CoverageHeatmap.scss';
 
@@ -12,10 +12,11 @@ const countFor = (coverage, role, day, shift) => Number(coverage?.[role]?.[day]?
 // coverage targets" step.
 export const CoverageHeatmap = ({ settings, shiftTypes, roles, operatingHours, coverage, selected, onSelect, onChange, onApplyDayToAll }) => {
   const isOpen = (day) => Boolean(operatingHours?.[day]?.isOpen);
+  const days = getWeekDays(settings?.weekStartsOn);
   const totalFor = (day, shift) => roles.reduce((sum, role) => sum + countFor(coverage, role, day, shift), 0);
   const busiest = Math.max(
     1,
-    ...DAYS.filter(isOpen).flatMap((day) => shiftTypes.map((shift) => totalFor(day, shift))),
+    ...days.filter(isOpen).flatMap((day) => shiftTypes.map((shift) => totalFor(day, shift))),
   );
   const hasSelection = Boolean(selected) && isOpen(selected.day) && shiftTypes.includes(selected.shift);
 
@@ -23,7 +24,7 @@ export const CoverageHeatmap = ({ settings, shiftTypes, roles, operatingHours, c
     <div className="coverage-heatmap">
       <div className="coverage-heatmap__grid" role="group" aria-label="Coverage targets by day and shift">
         <span />
-        {DAYS.map((day) => (
+        {days.map((day) => (
           <span key={day} className="coverage-heatmap__day">{day.slice(0, 3)}</span>
         ))}
 
@@ -36,7 +37,7 @@ export const CoverageHeatmap = ({ settings, shiftTypes, roles, operatingHours, c
               <strong>{name}</strong>
               {range && <span>{range}</span>}
             </span>,
-            ...DAYS.map((day) => {
+            ...days.map((day) => {
               if (!isOpen(day)) {
                 return <span key={`${shift}-${day}`} className="coverage-heatmap__tile is-closed" aria-label={`${day} closed`}>—</span>;
               }

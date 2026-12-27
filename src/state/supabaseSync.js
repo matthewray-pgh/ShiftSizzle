@@ -349,6 +349,26 @@ export const upsertCallOutRow = (orgId, callOut) =>
 // Realtime: other sessions' writes to this org's data get pushed into local
 // state via onChange -> MERGE_SERVER_RECORD, in the same camelCase shape
 // fetchOrgBundle produces, so AppState.jsx never has to know about columns.
+// How many shifts each person has at the organisation's OTHER locations
+// between two dates (migration 0014). Only counts come back, never which
+// location or shift, so a manager can check a weekly limit across locations
+// they can't read. Resolves to { counts: { [employeeId]: n } } or { error }.
+export const fetchOtherLocationShiftCounts = async (locationId, startDate, endDate) => {
+  const { data, error } = await supabase.rpc('other_location_shift_counts', {
+    p_location_id: locationId,
+    p_week_start: startDate,
+    p_week_end: endDate,
+  });
+
+  if (error) {
+    return { error: error.message ?? 'Could not load shift counts' };
+  }
+
+  return {
+    counts: Object.fromEntries((data ?? []).map((row) => [row.employee_id, Number(row.shift_count) || 0])),
+  };
+};
+
 export const subscribeToOrgChanges = (orgId, onChange) => {
   const channel = supabase
     .channel(`org-${orgId}`)

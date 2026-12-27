@@ -176,14 +176,24 @@ const TestHarness = ({ initialWeek }) => {
   );
 };
 
-const renderHarness = (initialWeek) =>
-  render(
+// With a week, resolves once that week is the one loaded. Waiting for a
+// requirement or count alone isn't enough: on load, the app copies a saved
+// week's needs into the Settings template, so the CURRENT week can show the
+// same numbers for a moment before the test's SELECT_WEEK lands. A click in
+// that gap acted on the wrong week (the old flake in the cap test).
+const renderHarness = (initialWeek) => {
+  const view = render(
     <AuthProvider>
       <AppStateProvider>
         <TestHarness initialWeek={initialWeek} />
       </AppStateProvider>
     </AuthProvider>,
   );
+
+  return initialWeek
+    ? screen.findByText(`Current week: ${initialWeek}`).then(() => view)
+    : Promise.resolve(view);
+};
 
 const twoRoleOperatingHours = {
   Sunday: { isOpen: false, openTime: '11:00', closeTime: '21:00' },
@@ -238,7 +248,7 @@ describe('AppState scheduling', () => {
       }],
     });
 
-    renderHarness('2026-05-25');
+    await renderHarness('2026-05-25');
     await screen.findByText('Manager Monday Open requirement: 1');
 
     fireEvent.click(screen.getByRole('button', { name: 'Generate draft' }));
@@ -264,7 +274,7 @@ describe('AppState scheduling', () => {
     expect(screen.getByText('Has unsaved changes: yes')).toBeInTheDocument();
   });
 
-  it('prevents manual assignments from exceeding shifts per week cap', async () => {
+  it('lets a hand pick go over the weekly limit', async () => {
     seedFakeSupabase(supabase, {
       settings: { shiftTypes: ['Open'], weekStartsOn: 'Monday', operatingHours: twoRoleOperatingHours },
       employees: [
@@ -278,11 +288,13 @@ describe('AppState scheduling', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Toggle Monday Open as Manager' }));
     expect(screen.getByText('Assigned count: 1')).toBeInTheDocument();
 
+    // Limits warn and never block: the builder shows "Jen would be on 2 of
+    // 1 shifts this week", but the pick goes through.
     fireEvent.click(screen.getByRole('button', { name: 'Toggle Tuesday Open as Manager' }));
-    expect(screen.getByText('Assigned count: 1')).toBeInTheDocument();
+    expect(screen.getByText('Assigned count: 2')).toBeInTheDocument();
   });
 
-  it('blocks scheduling a second role once the employee\'s cross-role weekly cap is reached', async () => {
+  it('lets a hand pick under a second role go over the cross-role weekly limit', async () => {
     seedFakeSupabase(supabase, {
       settings: { shiftTypes: ['Open'], weekStartsOn: 'Monday', operatingHours: twoRoleOperatingHours },
       employees: [
@@ -296,9 +308,9 @@ describe('AppState scheduling', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Toggle Monday Open as Manager' }));
     expect(screen.getByText('Assigned count: 1')).toBeInTheDocument();
 
-    // Already at the 1-shift cap via Manager — Server toggle should be blocked.
+    // Already at the 1-shift limit via Manager. A Server pick is still allowed.
     fireEvent.click(screen.getByRole('button', { name: 'Toggle Tuesday Open as Server' }));
-    expect(screen.getByText('Assigned count: 1')).toBeInTheDocument();
+    expect(screen.getByText('Assigned count: 2')).toBeInTheDocument();
   });
 
   it('blocks double-booking the same day and shift under a different role, and releases it when toggled off', async () => {
@@ -356,7 +368,7 @@ describe('AppState scheduling', () => {
       ],
     });
 
-    renderHarness('2026-05-25');
+    await renderHarness('2026-05-25');
     await screen.findByText('Assigned count: 1');
 
     fireEvent.click(screen.getByRole('button', { name: 'Auto-build Server' }));
@@ -383,7 +395,7 @@ describe('AppState scheduling', () => {
       }],
     });
 
-    renderHarness('2026-06-01');
+    await renderHarness('2026-06-01');
     await screen.findByText('Manager Monday Open requirement: 1');
 
     expect(screen.getByText('Server Monday Open requirement: 0')).toBeInTheDocument();
@@ -419,7 +431,7 @@ describe('AppState scheduling', () => {
       ],
     });
 
-    renderHarness('2026-06-01');
+    await renderHarness('2026-06-01');
 
     await screen.findByText('Manager Monday Open requirement: 3');
     expect(screen.getByText('Manager Tuesday Open requirement: 2')).toBeInTheDocument();
@@ -445,7 +457,7 @@ describe('AppState scheduling', () => {
     });
 
     // A different, unscheduled week still inherits the backfilled template.
-    renderHarness('2026-06-01');
+    await renderHarness('2026-06-01');
 
     await screen.findByText('Manager Monday Open requirement: 2');
   });
@@ -466,7 +478,7 @@ describe('AppState scheduling', () => {
       }],
     });
 
-    renderHarness('2026-06-01');
+    await renderHarness('2026-06-01');
     await screen.findByText('Manager Monday Open requirement: 3');
 
     fireEvent.click(screen.getByRole('button', { name: 'Apply Manager Monday to all days' }));
@@ -504,7 +516,7 @@ describe('AppState scheduling', () => {
       ],
     });
 
-    renderHarness('2026-05-25');
+    await renderHarness('2026-05-25');
     await screen.findByText('Saved schedules count: 2');
 
     fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
@@ -531,7 +543,7 @@ describe('AppState scheduling', () => {
       }],
     });
 
-    renderHarness('2026-05-25');
+    await renderHarness('2026-05-25');
     await screen.findByText('Saved schedules count: 1');
 
     // Dirty the draft without touching Manager's seeded requirement value —
@@ -572,7 +584,7 @@ describe('AppState scheduling', () => {
       }],
     });
 
-    renderHarness('2026-05-24');
+    await renderHarness('2026-05-24');
     await screen.findByText('Saved schedules count: 1');
 
     fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
@@ -605,7 +617,7 @@ describe('AppState scheduling', () => {
       ],
     });
 
-    renderHarness('2026-05-25');
+    await renderHarness('2026-05-25');
     await screen.findByText('Saved schedules count: 2');
 
     fireEvent.click(screen.getByRole('button', { name: 'Publish Manager only' }));
@@ -636,7 +648,7 @@ describe('AppState scheduling', () => {
       }],
     });
 
-    renderHarness('2026-05-24');
+    await renderHarness('2026-05-24');
     await screen.findByText('Manager Monday Open requirement: 1');
 
     fireEvent.click(screen.getByRole('button', { name: 'Set Server Monday Open to 4' }));
@@ -672,7 +684,7 @@ describe('AppState scheduling', () => {
       }],
     });
 
-    renderHarness('2026-05-24');
+    await renderHarness('2026-05-24');
     await screen.findByText('Manager Monday Open requirement: 1');
 
     // Dirty the draft without touching the seeded requirement value.
@@ -702,7 +714,7 @@ describe('AppState scheduling', () => {
       ],
     });
 
-    renderHarness('2026-05-24');
+    await renderHarness('2026-05-24');
     await screen.findByText('Manager Monday Open requirement: 0');
 
     // Switch to fake timers only after the async hydration above has
@@ -745,7 +757,7 @@ describe('AppState scheduling', () => {
     });
 
     // Week B (2026-05-31) starts empty.
-    renderHarness('2026-05-31');
+    await renderHarness('2026-05-31');
     await screen.findByText('Current week: 2026-05-31');
     expect(screen.getByText('Assigned count: 0')).toBeInTheDocument();
 
@@ -766,7 +778,7 @@ describe('AppState scheduling', () => {
       schedules: [weekAManagerRecord()],
     });
 
-    renderHarness('2026-05-31');
+    await renderHarness('2026-05-31');
     await screen.findByText('Current week: 2026-05-31');
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy last week' }));
@@ -785,7 +797,7 @@ describe('AppState scheduling', () => {
       schedules: [weekAManagerRecord()],
     });
 
-    renderHarness('2026-05-31');
+    await renderHarness('2026-05-31');
     await screen.findByText('Current week: 2026-05-31');
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy last week' }));
@@ -802,7 +814,7 @@ describe('AppState scheduling', () => {
       schedules: [weekAManagerRecord()],
     });
 
-    renderHarness('2026-05-24');
+    await renderHarness('2026-05-24');
     await screen.findByText('Assigned count: 1');
 
     fireEvent.click(screen.getByRole('button', { name: 'Mark called out' }));
@@ -827,7 +839,7 @@ describe('AppState scheduling', () => {
       schedules: [weekAManagerRecord({ assignments: { 1: emptyAssignments() } })],
     });
 
-    renderHarness('2026-05-24');
+    await renderHarness('2026-05-24');
     await screen.findByText('Assigned count: 0');
 
     fireEvent.click(screen.getByRole('button', { name: 'Mark called out' }));
@@ -845,7 +857,7 @@ describe('AppState scheduling', () => {
     });
 
     // The only saved week is AFTER this one.
-    renderHarness('2026-05-31');
+    await renderHarness('2026-05-31');
     await screen.findByText('Current week: 2026-05-31');
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy last week' }));

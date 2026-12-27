@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { Button, CoverageHeatmap, DayHoursRow, InputField } from '../../Components';
-import { createShiftId, DAYS, getShiftTypes } from '../../state/AppState';
+import { createShiftId, DAYS, getShiftTypes, getWeekDays } from '../../state/AppState';
 
 const emptyCoverageRow = (shiftTypes) => Object.fromEntries(shiftTypes.map((shift) => [shift, 0]));
 const WEEKEND = ['Saturday', 'Sunday'];
@@ -318,7 +318,7 @@ export const ShiftTypesFields = ({ f }) => (
                 Starts from the times above — change only the days that differ.
               </p>
               <div className="settings__shift-days-grid">
-                {DAYS.map((day) => {
+                {getWeekDays(f.form.weekStartsOn).map((day) => {
                   const dayTimes = shiftDef.byDay?.[day] ?? { start: shiftDef.start ?? '', end: shiftDef.end ?? '' };
 
                   return (
@@ -472,7 +472,7 @@ export const BusinessHoursFields = ({ f }) => (
       </div>
     </div>
     <div className="settings__hours-table" aria-label="Business hours table">
-      {DAYS.map((day) => (
+      {getWeekDays(f.form.weekStartsOn).map((day) => (
         <DayHoursRow
           key={day}
           day={day}

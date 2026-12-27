@@ -3,12 +3,10 @@ import { useNavigate } from 'react-router-dom';
 
 import { Button, ContentPanel, StatusBadge } from '../../Components';
 import {
-  calculateScheduleReview,
   coverageStatus,
-  getOpenDays,
+  getLocationSchedules,
   getShiftName,
-  getShiftTypes,
-  normalizeOperatingHours,
+  getWeekTotals,
   useAppState,
 } from '../../state/AppState';
 import { useAuth } from '../../state/AuthState';
@@ -42,9 +40,8 @@ const readParam = (key, fallback = '') => {
 };
 
 export const History = () => {
-  const {
-    state: { employees, schedules, settings },
-  } = useAppState();
+  const { state } = useAppState();
+  const { employees, settings } = state;
   const { membership } = useAuth();
   const navigate = useNavigate();
   const canManage = membership?.accountRole === 'owner' || membership?.accountRole === 'manager';
@@ -55,29 +52,14 @@ export const History = () => {
     return STATUS_PILLS.some((pill) => pill.value === value) ? value : 'all';
   });
 
-  const openDays = getOpenDays(settings);
-  const shiftTypes = getShiftTypes(settings);
-  const operatingHours = useMemo(
-    () => normalizeOperatingHours(settings.operatingHours),
-    [settings.operatingHours],
-  );
-
-  // Every saved/published record, grouped into weeks. Each week rolls its
-  // per-role records up into one entry: combined fill totals, the newest
-  // notes, and a single status (published only when every role is).
+  // Every saved/published record at this location, grouped into weeks.
+  // The numbers come from getWeekTotals, the same function Home and the
+  // builder use, so a week shows the same totals everywhere. Past weeks are
+  // counted as they were saved; this week and later from today's setup.
   const weeks = useMemo(() => {
     const byWeek = new Map();
 
-    schedules.forEach((record) => {
-      const review = calculateScheduleReview({
-        assignments: record.assignments ?? {},
-        requirements: record.requirements ?? {},
-        employees,
-        selectedRole: record.role,
-        shiftTypes,
-        operatingHours,
-      });
-
+    getLocationSchedules(state).forEach((record) => {
       if (!byWeek.has(record.startDate)) {
         byWeek.set(record.startDate, {
           startDate: record.startDate,
@@ -86,7 +68,7 @@ export const History = () => {
           notes: '',
           notesAt: 0,
           lastActivity: 0,
-          roles: [],
+          records: [],
         });
       }
 
@@ -103,29 +85,34 @@ export const History = () => {
         week.notesAt = timestamp;
       }
 
-      week.roles.push({
-        record,
-        role: record.role,
-        status: record.status,
-        filled: review.metrics.assignedSlots,
-        required: review.metrics.requiredSlots,
-      });
+      week.records.push(record);
     });
 
     return [...byWeek.values()]
       .map((week) => {
-        const roles = [...week.roles].sort((a, b) => a.role.localeCompare(b.role));
+        const totals = getWeekTotals(state, week.startDate);
+        const roles = [...week.records]
+          .sort((a, b) => a.role.localeCompare(b.role))
+          .map((record) => ({
+            record,
+            role: record.role,
+            status: record.status,
+            filled: totals.byRole[record.role]?.filled ?? 0,
+            required: totals.byRole[record.role]?.needed ?? 0,
+          }));
 
         return {
           ...week,
+          totals,
           roles,
-          filled: roles.reduce((total, entry) => total + entry.filled, 0),
-          required: roles.reduce((total, entry) => total + entry.required, 0),
+          filled: totals.filled,
+          required: totals.needed,
+          spots: totals.spots,
           status: roles.length && roles.every((entry) => entry.status === 'published') ? 'published' : 'draft',
         };
       })
       .sort((a, b) => b.lastActivity - a.lastActivity);
-  }, [schedules, employees, shiftTypes, operatingHours]);
+  }, [state]);
 
   const filteredWeeks = statusFilter === 'all'
     ? weeks
@@ -167,7 +154,7 @@ export const History = () => {
 
   const openBuilder = (query = '') => navigate(`/schedule/build${query ? `?${query}` : ''}`);
 
-  if (!schedules.length) {
+  if (!weeks.length) {
     return (
       <div className="history">
         <div className="history__page-intro">
@@ -241,7 +228,7 @@ export const History = () => {
                       <StatusBadge status={week.status} />
                     </div>
                     <div className="history__week-meta">
-                      <span>{week.filled}/{week.required} slots filled</span>
+                      <span>{`${week.filled} of ${week.required} shifts filled${week.spots > 0 ? ` · ${week.spots} ${week.spots === 1 ? 'spot' : 'spots'} left` : ''}`}</span>
                       {week.lastActivity > 0 && <span>{formatTimestamp(week.lastActivity)}</span>}
                     </div>
                     <div className="history__week-roles">
@@ -263,15 +250,15 @@ export const History = () => {
 
   const week = selectedWeekObj;
   const employeesById = Object.fromEntries(employees.map((employee) => [employee.id, employee]));
-  const unfilled = week.required - week.filled;
+  const days = week.totals.byDay.map((entry) => entry.day);
 
   const rows = [];
   week.roles.forEach(({ record, role }) => {
     const assignments = record.assignments ?? {};
 
     Object.keys(assignments).forEach((employeeId) => {
-      const byDay = Object.fromEntries(openDays.map((day) => [day, assignments[employeeId]?.[day] ?? []]));
-      const total = openDays.reduce((count, day) => count + byDay[day].length, 0);
+      const byDay = Object.fromEntries(days.map((day) => [day, assignments[employeeId]?.[day] ?? []]));
+      const total = days.reduce((count, day) => count + byDay[day].length, 0);
 
       if (total === 0) {
         return;
@@ -288,21 +275,12 @@ export const History = () => {
   });
   rows.sort((a, b) => a.role.localeCompare(b.role) || a.name.localeCompare(b.name));
 
-  const dayCoverage = openDays.map((day) => {
-    let required = 0;
-    let assigned = 0;
-
-    week.roles.forEach(({ record }) => {
-      shiftTypes.forEach((shift) => {
-        required += Number(record.requirements?.[day]?.[shift] ?? 0);
-      });
-      Object.values(record.assignments ?? {}).forEach((employeeDays) => {
-        assigned += (employeeDays?.[day] ?? []).length;
-      });
-    });
-
-    return { day, required, assigned, status: coverageStatus(assigned, required) };
-  });
+  const dayCoverage = week.totals.byDay.map((entry) => ({
+    day: entry.day,
+    required: entry.needed,
+    assigned: entry.filled,
+    status: coverageStatus(entry.filled, entry.needed),
+  }));
 
   return (
     <div className="history" key={week.startDate}>
@@ -311,7 +289,7 @@ export const History = () => {
           <div className="history__page-copy">
             <h2>{week.weekLabel}</h2>
             <p className="history__subhead">
-              {week.filled} of {week.required} slots filled{unfilled > 0 ? ` · ${unfilled} unfilled` : ''}
+              {`${week.filled} of ${week.required} shifts filled${week.spots > 0 ? ` · ${week.spots} ${week.spots === 1 ? 'spot' : 'spots'} left` : ''}`}
             </p>
             {week.lastActivity > 0 && (
               <p className="history__publish-meta">
@@ -355,7 +333,7 @@ export const History = () => {
                 <tr>
                   <th>Team member</th>
                   <th>Total</th>
-                  {openDays.map((day) => (
+                  {days.map((day) => (
                     <th key={day}>{day.slice(0, 3)}</th>
                   ))}
                 </tr>
@@ -368,7 +346,7 @@ export const History = () => {
                       <span className="history__role-tag">{row.role}</span>
                     </td>
                     <td><span className="history__total-chip">{row.total}</span></td>
-                    {openDays.map((day) => (
+                    {days.map((day) => (
                       <td key={day}>
                         {row.byDay[day].length ? (
                           <div className="history__assignment-chip-row">

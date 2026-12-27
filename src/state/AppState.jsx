@@ -5,6 +5,7 @@ import { buildCallOutId, buildScheduleRecordId } from "./scheduleRecordId";
 import {
   deleteScheduleRecordRow,
   fetchOrgBundle,
+  fetchOtherLocationShiftCounts,
   subscribeToOrgChanges,
   updateOrganizationSettings,
   upsertAvailabilityRow,
@@ -667,10 +668,27 @@ export const normalizeOperatingHours = (operatingHours = {}) =>
     })
   );
 
+// The seven days in the order the business's week runs, starting on the
+// week-start day from Settings (Sunday when none is set yet). Use this
+// wherever days are listed, not DAYS, which is always Sunday-first.
+export const getWeekDays = (weekStartsOn = "") => {
+  const start = DAYS.indexOf(weekStartsOn);
+
+  return start <= 0 ? [...DAYS] : [...DAYS.slice(start), ...DAYS.slice(0, start)];
+};
+
+// `days` in week order.
+export const sortDaysForWeek = (days = [], weekStartsOn = "") => {
+  const order = getWeekDays(weekStartsOn);
+
+  return [...days].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+};
+
+// The open days, in week order.
 export const getOpenDays = (settings = {}) => {
   const operatingHours = normalizeOperatingHours(settings.operatingHours);
 
-  return DAYS.filter((day) => operatingHours[day]?.isOpen);
+  return getWeekDays(settings.weekStartsOn).filter((day) => operatingHours[day]?.isOpen);
 };
 
 // Sums one employee's assigned shifts across EVERY role bucket — a
@@ -689,68 +707,155 @@ const countAssignedShiftsForEmployee = (allAssignments = {}, employeeId, operati
     0
   );
 
+// Shifts a person has at the organisation's other locations in the loaded
+// week, from other_location_shift_counts (migration 0014). Zero until the
+// counts for this location and week have loaded.
+export const getOtherLocationShiftCount = (state, employeeId, startDate = state?.schedule?.startDate) => {
+  const loaded = state?.otherLocationShifts;
+
+  if (!loaded || loaded.locationId !== state.currentLocationId || loaded.startDate !== startDate) {
+    return 0;
+  }
+
+  return Math.max(0, Number(loaded.counts?.[employeeId]) || 0);
+};
+
+export const getOtherLocationShiftCounts = (state, startDate = state?.schedule?.startDate) => {
+  const loaded = state?.otherLocationShifts;
+
+  return loaded && loaded.locationId === state.currentLocationId && loaded.startDate === startDate
+    ? loaded.counts ?? {}
+    : {};
+};
+
+// "Maria would be on 6 of 5 shifts this week", or for a limit of 0,
+// "Sam is set to 0 shifts a week". Limits warn and never block.
+export const describeLimitWarning = (name = "", wouldBe = 0, limit = 0) => {
+  const firstName = `${name}`.trim().split(/\s+/)[0] || "This person";
+
+  return limit === 0
+    ? `${firstName} is set to 0 shifts a week`
+    : `${firstName} would be on ${wouldBe} of ${limit} shifts this week`;
+};
+
+// Auto-fill for one role. Fills one spot at a time, always choosing:
+//   1. the day that is least filled so far (as a share of what it needs),
+//   2. then the spot with the fewest people who could take it, so scarce
+//      people aren't used up early,
+//   3. then week order and shift order;
+// and gives it to the eligible person with the fewest shifts so far, then
+// someone who isn't working the day before or after, then roster order.
+// Eligible means: holds the role, can work that shift that day, isn't
+// working that day already (under any role: a second shift needs a
+// manager's hand pick) and is under their weekly limit, counting every role
+// and the other locations. A limit of 0 means never. No randomness, so the
+// same inputs always give the same week.
 const buildAssignments = (
   employees,
   role,
   requirements,
   allAssignments = {},
   shiftTypes = DEFAULT_SHIFT_IDS,
-  operatingHours = normalizeOperatingHours()
+  operatingHours = normalizeOperatingHours(),
+  { weekDays = DAYS, otherCounts = {} } = {}
 ) => {
   const assignments = Object.fromEntries(employees.map((employee) => [employee.id, {}]));
-  const eligibleEmployees = employees.filter(
-    (employee) => employee.roles.includes(role) && employee.status !== "archived"
+  const people = employees.filter(
+    (employee) => (employee.roles ?? []).includes(role) && employee.status !== "archived"
   );
+  const days = weekDays.filter((day) => operatingHours[day]?.isOpen);
 
-  if (!eligibleEmployees.length) {
+  if (!people.length || !days.length) {
     return assignments;
   }
 
-  // Everything scheduled under OTHER roles this week — used so auto-build
-  // respects an employee's cross-role shift cap and never gives anyone a
-  // second shift on a day they already work (that needs a manager's say-so,
-  // so only a hand pick can do it).
-  const otherRolesAssignments = Object.fromEntries(
+  const otherRoles = Object.fromEntries(
     Object.entries(allAssignments).filter(([otherRole]) => otherRole !== role)
   );
+  const shiftCount = Object.fromEntries(people.map((person) => [
+    person.id,
+    countAssignedShiftsForEmployee(otherRoles, person.id, operatingHours) + (Number(otherCounts[person.id]) || 0),
+  ]));
+  const limit = Object.fromEntries(people.map((person) => [person.id, normalizeShiftsPerWeek(person)]));
+  const worksOn = (personId, day) => Boolean(day)
+    && ((assignments[personId][day] ?? []).length > 0
+      || Object.values(otherRoles).some((bucket) => (bucket[personId]?.[day] ?? []).length > 0));
 
-  let index = 0;
-  const openDays = DAYS.filter((day) => operatingHours[day]?.isOpen);
+  const slots = days.flatMap((day, dayIndex) => shiftTypes.map((shift, shiftIndex) => ({
+    day,
+    dayIndex,
+    shift,
+    shiftIndex,
+    needed: Math.max(0, Number(requirements[day]?.[shift]) || 0),
+    filled: 0,
+  }))).filter((slot) => slot.needed > 0);
+  const dayNeeded = Object.fromEntries(days.map((day) => [day, 0]));
+  const dayFilled = Object.fromEntries(days.map((day) => [day, 0]));
+  slots.forEach((slot) => { dayNeeded[slot.day] += slot.needed; });
 
-  openDays.forEach((day) => {
-    shiftTypes.forEach((shift) => {
-      const needed = requirements[day]?.[shift] ?? 0;
-      let attempts = 0;
-      let filled = 0;
+  const candidatesFor = (slot) => people.filter((person) =>
+    (person.availability?.[slot.day] ?? []).includes(slot.shift)
+    && !worksOn(person.id, slot.day)
+    && shiftCount[person.id] < limit[person.id]);
 
-      while (filled < needed && attempts < eligibleEmployees.length * 3) {
-        const candidate = eligibleEmployees[index % eligibleEmployees.length];
-        index += 1;
-        attempts += 1;
+  const compare = (a, b) => {
+    for (let index = 0; index < a.length; index += 1) {
+      if (a[index] !== b[index]) {
+        return a[index] - b[index];
+      }
+    }
+    return 0;
+  };
 
-        const availableShifts = candidate.availability?.[day] ?? [];
-        const worksThatDay = (assignments[candidate.id][day] ?? []).length > 0
-          || Object.values(otherRolesAssignments).some((bucket) => (bucket[candidate.id]?.[day] ?? []).length > 0);
-        const assignedThisRole = openDays.reduce(
-          (total, openDay) => total + ((assignments[candidate.id][openDay] ?? []).length),
-          0,
-        );
-        const assignedOtherRoles = countAssignedShiftsForEmployee(otherRolesAssignments, candidate.id, operatingHours);
-        const maxShiftsPerWeek = normalizeShiftsPerWeek(candidate);
+  for (;;) {
+    let best = null;
 
-        if (
-          !availableShifts.includes(shift)
-          || worksThatDay
-          || (assignedThisRole + assignedOtherRoles) >= maxShiftsPerWeek
-        ) {
-          continue;
-        }
+    slots.forEach((slot) => {
+      if (slot.filled >= slot.needed) {
+        return;
+      }
 
-        assignments[candidate.id][day] = [...(assignments[candidate.id][day] ?? []), shift];
-        filled += 1;
+      const candidates = candidatesFor(slot);
+
+      if (!candidates.length) {
+        return;
+      }
+
+      const key = [
+        dayFilled[slot.day] / dayNeeded[slot.day],
+        slot.filled / slot.needed,
+        candidates.length,
+        slot.dayIndex,
+        slot.shiftIndex,
+      ];
+
+      if (!best || compare(key, best.key) < 0) {
+        best = { slot, candidates, key };
       }
     });
-  });
+
+    if (!best) {
+      break;
+    }
+
+    const { slot, candidates } = best;
+    const neighbours = [days[slot.dayIndex - 1], days[slot.dayIndex + 1]];
+    const person = candidates
+      .map((candidate, rosterIndex) => ({
+        candidate,
+        key: [
+          shiftCount[candidate.id],
+          neighbours.some((day) => worksOn(candidate.id, day)) ? 1 : 0,
+          rosterIndex,
+        ],
+      }))
+      .sort((a, b) => compare(a.key, b.key))[0].candidate;
+
+    assignments[person.id][slot.day] = [...(assignments[person.id][slot.day] ?? []), slot.shift];
+    shiftCount[person.id] += 1;
+    slot.filled += 1;
+    dayFilled[slot.day] += 1;
+  }
 
   return assignments;
 };
@@ -908,21 +1013,19 @@ export const getRolesWithSignal = (state, teamRoles) =>
 // nav badge counts and the dashboard "Resume schedule" card lists; the
 // count is of distinct items, not raw open shifts.
 export const getUnresolvedScheduleItems = (state, todayISO = formatISODate(new Date())) => {
-  const shiftTypes = getShiftTypes(state.settings);
-  const operatingHours = normalizeOperatingHours(state.settings.operatingHours);
+  const totalsByWeek = new Map();
+  const totalsFor = (startDate) => {
+    if (!totalsByWeek.has(startDate)) {
+      totalsByWeek.set(startDate, getWeekTotals(state, startDate, { today: todayISO }));
+    }
+    return totalsByWeek.get(startDate);
+  };
 
   return getLocationSchedules(state)
     .filter((record) => recordHasSignal(record) && (!record.endDate || record.endDate >= todayISO))
     .map((record) => {
-      const review = calculateScheduleReview({
-        assignments: record.assignments ?? {},
-        requirements: record.requirements ?? {},
-        employees: state.employees,
-        selectedRole: record.role,
-        shiftTypes,
-        operatingHours,
-      });
-      const openSlots = review.metrics.openSlots;
+      const roleTotals = totalsFor(record.startDate).byRole[record.role];
+      const openSlots = roleTotals?.spots ?? 0;
       const unpublished = record.status !== "published";
 
       if (!openSlots && !unpublished) {
@@ -936,7 +1039,7 @@ export const getUnresolvedScheduleItems = (state, todayISO = formatISODate(new D
         role: record.role,
         openSlots,
         unpublished,
-        firstGapDay: review.coverageGaps[0]?.day ?? null,
+        firstGapDay: roleTotals?.firstSpotDay ?? null,
       };
     })
     .filter(Boolean)
@@ -1089,33 +1192,36 @@ export const getLiveCopyConflicts = (schedule = {}) =>
 // week-level totals across every role that has coverage targets or
 // assignments. `state.schedule` is whatever week the caller wants scored —
 // the live canvas, or a getWeekView() snapshot of a past/future week.
-export const computeWeekReviewTotals = (state, teamRoles) => {
-  const shiftTypes = getShiftTypes(state.settings);
-  const operatingHours = normalizeOperatingHours(state.settings.operatingHours);
-  const rolesWithSignal = getRolesWithSignal(state, teamRoles);
+export const computeWeekReviewTotals = (state) => {
+  const totals = getWeekTotals(state, state.schedule.startDate);
 
-  return rolesWithSignal.reduce((totals, role) => {
-    const review = calculateScheduleReview({
-      assignments: state.schedule.assignments?.[role] ?? {},
-      allAssignments: state.schedule.assignments,
-      requirements: state.schedule.roleRequirements?.[role] ?? {},
-      employees: state.employees,
-      selectedRole: role,
-      shiftTypes,
-      operatingHours,
-    });
-
-    return {
-      totalRequired: totals.totalRequired + review.metrics.requiredSlots,
-      totalOpen: totals.totalOpen + review.metrics.openSlots,
-      gapCount: totals.gapCount + review.coverageGaps.length,
-      capAlertCount: totals.capAlertCount + review.shiftCapAlerts.length,
-    };
-  }, { totalRequired: 0, totalOpen: 0, gapCount: 0, capAlertCount: 0 });
+  return {
+    totalRequired: totals.needed,
+    totalOpen: totals.spots,
+    gapCount: totals.gaps,
+    capAlertCount: getPeopleOverLimit(state).length,
+  };
 };
 
-export const computeWeekCoverage = (state, teamRoles) => {
-  const { totalRequired, totalOpen } = computeWeekReviewTotals(state, teamRoles);
+// Everyone over their weekly limit in the loaded week: their shifts across
+// every role here plus the other locations. [{ employee, assigned, limit }]
+export const getPeopleOverLimit = (state, schedule = state.schedule) => {
+  const operatingHours = normalizeOperatingHours(state.settings?.operatingHours);
+  const otherCounts = getOtherLocationShiftCounts(state, schedule.startDate);
+
+  return (state.employees ?? [])
+    .filter((employee) => employee.status !== "archived")
+    .map((employee) => ({
+      employee,
+      assigned: countAssignedShiftsForEmployee(schedule.assignments ?? {}, employee.id, operatingHours)
+        + (Number(otherCounts[employee.id]) || 0),
+      limit: normalizeShiftsPerWeek(employee),
+    }))
+    .filter((entry) => entry.assigned > 0 && entry.assigned > entry.limit);
+};
+
+export const computeWeekCoverage = (state) => {
+  const { totalRequired, totalOpen } = computeWeekReviewTotals(state);
 
   return { totalRequired, totalOpen };
 };
@@ -1234,14 +1340,17 @@ export const getAssignedEmployees = ({ schedule = {}, employees = [], role, day,
   );
 };
 
-// Everyone who could be added to a (role, day, shift) slot, annotated with
-// why they can't when they can't. Same rules the TOGGLE_ASSIGNMENT reducer
-// enforces — availability, the cross-role weekly shift cap, and no
-// same-day/same-shift double-booking under another role — so the candidate
-// list never offers a pick the reducer would silently reject. Already-
-// assigned employees are excluded. Eligible names sort first, then by who
-// is carrying the lightest week.
-export const getEligibleCandidates = ({ schedule = {}, employees = [], settings = {}, role, day, shift }) => {
+// Everyone who could be added to a (role, day, shift) slot. `blockedReason`
+// is set for the picks the TOGGLE_ASSIGNMENT reducer refuses: a shift they
+// can't work ("unavailable"), or the same shift that day under another role
+// ("double-booked"). Going over the weekly limit is allowed but flagged:
+// `overLimit` with `limitWarning` ("Maria would be on 6 of 5 shifts this
+// week"). `isSecondShift` marks someone already on a different shift that
+// day. `assignedThisWeek` counts every role here plus the other locations
+// (`otherLocationCounts`, from other_location_shift_counts). Already-assigned
+// people are left out. Order: can be picked, then within their limit, then
+// the lightest week.
+export const getEligibleCandidates = ({ schedule = {}, employees = [], settings = {}, role, day, shift, otherLocationCounts = {} }) => {
   const operatingHours = normalizeOperatingHours(settings.operatingHours);
   const allAssignments = schedule.assignments ?? {};
   const bucket = allAssignments[role] ?? {};
@@ -1255,7 +1364,8 @@ export const getEligibleCandidates = ({ schedule = {}, employees = [], settings 
     )
     .map((employee) => {
       const cap = normalizeShiftsPerWeek(employee);
-      const assignedThisWeek = countAssignedShiftsForEmployee(allAssignments, employee.id, operatingHours);
+      const atOtherLocations = Math.max(0, Number(otherLocationCounts[employee.id]) || 0);
+      const assignedThisWeek = countAssignedShiftsForEmployee(allAssignments, employee.id, operatingHours) + atOtherLocations;
       const isAvailable = (employee.availability?.[day] ?? []).includes(shift);
       const isDoubleBooked = Object.entries(allAssignments).some(
         ([otherRole, otherBucket]) =>
@@ -1270,14 +1380,25 @@ export const getEligibleCandidates = ({ schedule = {}, employees = [], settings 
         ? "unavailable"
         : isDoubleBooked
           ? "double-booked"
-          : assignedThisWeek >= cap
-            ? "at-cap"
-            : null;
+          : null;
+      const overLimit = assignedThisWeek + 1 > cap;
 
-      return { employee, cap, assignedThisWeek, blockedReason, eligible: !blockedReason, isSecondShift };
+      return {
+        employee,
+        cap,
+        assignedThisWeek,
+        atOtherLocations,
+        blockedReason,
+        eligible: !blockedReason,
+        isSecondShift,
+        overLimit,
+        limitWarning: overLimit ? describeLimitWarning(employee.name, assignedThisWeek + 1, cap) : null,
+      };
     })
     .sort(
-      (a, b) => Number(b.eligible) - Number(a.eligible) || a.assignedThisWeek - b.assignedThisWeek
+      (a, b) => Number(b.eligible) - Number(a.eligible)
+        || Number(a.overLimit) - Number(b.overLimit)
+        || a.assignedThisWeek - b.assignedThisWeek
     );
 };
 
@@ -1466,6 +1587,140 @@ export const getWeekView = (state, startDate) => {
   };
 };
 
+// ---------------------------------------------------------------------------
+// One set of numbers: shifts needed, filled and spots left for one week at
+// the current location. Home, the builder, publish and History all read
+// this, so the same week shows the same totals everywhere.
+//
+// Which version of the week is counted:
+// - the week on the builder's canvas with unsaved edits: the canvas, so an
+//   edit shows straight away (autosave writes it a couple of seconds later);
+// - a past week (it ended before today) that was saved: what was saved at the
+//   time, so closing a day or removing a shift later doesn't rewrite it;
+// - anything else (this week, future weeks, an unsaved past week): today's
+//   setup, through the canvas when it's this week, otherwise getWeekView.
+//
+// "Filled" never counts above the number needed: an extra person on a
+// shift doesn't fill a spot somewhere else. `assigned` is every shift given
+// out on the counted days, extras included.
+// ---------------------------------------------------------------------------
+
+const emptyWeekTotals = (source = "setup") => ({
+  needed: 0, filled: 0, spots: 0, assigned: 0, gaps: 0, byDay: [], byRole: {}, source,
+});
+
+const addToTotals = (totals, role, day, needed, onShift) => {
+  const filled = Math.min(needed, onShift);
+  const spots = needed - filled;
+  const dayEntry = totals.dayMap.get(day);
+  const roleEntry = totals.byRole[role] ?? (totals.byRole[role] = { needed: 0, filled: 0, spots: 0, firstSpotDay: null });
+
+  totals.needed += needed;
+  totals.filled += filled;
+  totals.spots += spots;
+  totals.assigned += onShift;
+  totals.gaps += spots > 0 ? 1 : 0;
+  dayEntry.needed += needed;
+  dayEntry.filled += filled;
+  dayEntry.spots += spots;
+  dayEntry.assigned += onShift;
+  roleEntry.needed += needed;
+  roleEntry.filled += filled;
+  roleEntry.spots += spots;
+  if (spots > 0 && !roleEntry.firstSpotDay) {
+    roleEntry.firstSpotDay = day;
+  }
+};
+
+const finishTotals = (totals, keepDay) => {
+  const { dayMap, ...rest } = totals;
+
+  return {
+    ...rest,
+    byDay: [...dayMap.values()].filter(keepDay),
+  };
+};
+
+const startTotals = (days, source) => ({
+  ...emptyWeekTotals(source),
+  dayMap: new Map(days.map((day) => [day, { day, needed: 0, filled: 0, spots: 0, assigned: 0 }])),
+});
+
+// What was saved at the time: each role's record, its own shift ids and days.
+const countSavedWeek = (records, weekStartsOn, openDays) => {
+  const days = getWeekDays(weekStartsOn);
+  const totals = startTotals(days, "saved");
+
+  records.forEach((record) => {
+    const requirements = record.requirements ?? {};
+    const assignments = record.assignments ?? {};
+
+    days.forEach((day) => {
+      const shiftIds = new Set(Object.keys(requirements[day] ?? {}));
+      Object.values(assignments).forEach((byDay) => (byDay?.[day] ?? []).forEach((shift) => shiftIds.add(shift)));
+
+      shiftIds.forEach((shift) => {
+        const needed = Math.max(0, Number(requirements[day]?.[shift]) || 0);
+        const onShift = Object.values(assignments).filter((byDay) => (byDay?.[day] ?? []).includes(shift)).length;
+
+        addToTotals(totals, record.role, day, needed, onShift);
+      });
+    });
+  });
+
+  return finishTotals(totals, (entry) => entry.needed > 0 || entry.assigned > 0 || openDays.includes(entry.day));
+};
+
+// Today's setup: this location's open days, shifts and roles.
+const countWeekFromSetup = (state, schedule) => {
+  const settings = state.settings ?? {};
+  const days = getOpenDays(settings);
+  const shiftTypes = getShiftTypes(settings);
+  const roles = [...new Set([
+    ...getTeamRoles(settings, state.employees ?? []),
+    ...Object.keys(schedule.roleRequirements ?? {}),
+  ])];
+  const activeEmployees = (state.employees ?? []).filter((employee) => employee.status !== "archived");
+  const totals = startTotals(days, "setup");
+
+  roles.forEach((role) => {
+    const bucket = schedule.assignments?.[role] ?? {};
+    const roleEmployees = activeEmployees.filter((employee) => (employee.roles ?? []).includes(role));
+
+    days.forEach((day) => {
+      shiftTypes.forEach((shift) => {
+        const needed = Math.max(0, Number(schedule.roleRequirements?.[role]?.[day]?.[shift]) || 0);
+        const onShift = roleEmployees.filter((employee) => (bucket[employee.id]?.[day] ?? []).includes(shift)).length;
+
+        if (needed > 0 || onShift > 0) {
+          addToTotals(totals, role, day, needed, onShift);
+        }
+      });
+    });
+  });
+
+  return finishTotals(totals, () => true);
+};
+
+export const getWeekTotals = (state, startDate = state?.schedule?.startDate, { today = formatISODate(new Date()) } = {}) => {
+  if (!state || !startDate) {
+    return emptyWeekTotals();
+  }
+
+  const settings = state.settings ?? {};
+  const records = getLocationSchedules(state).filter((entry) => entry.startDate === startDate);
+  const endDate = records.find((entry) => entry.endDate)?.endDate
+    || buildWeekRange(startDate, settings.weekStartsOn).endDate;
+  const onCanvas = state.schedule?.startDate === startDate;
+  const isPast = Boolean(endDate) && endDate < today;
+
+  if (isPast && records.length > 0 && !(onCanvas && state.schedule.hasUnsavedChanges)) {
+    return countSavedWeek(records, settings.weekStartsOn, getOpenDays(settings));
+  }
+
+  return countWeekFromSetup(state, onCanvas ? state.schedule : hydrateScheduleForWeek(state, startDate));
+};
+
 const applyWeekContext = (state, startDate) => ({
   ...state,
   schedule: {
@@ -1548,6 +1803,10 @@ const createDefaultState = () => {
     // Call-out events (§6), org-wide and not week-scoped in state — each
     // row carries its own weekStartDate.
     callOuts: [],
+    // Shifts each person has at the organisation's other locations in one
+    // week (other_location_shift_counts, migration 0014):
+    // { locationId, startDate, counts: { [employeeId]: n } } or null.
+    otherLocationShifts: null,
     // False until the first HYDRATE_FROM_SERVER — lets consumers (and
     // tests) tell "org data hasn't loaded yet" apart from "this org
     // genuinely has zero employees/schedules".
@@ -1632,7 +1891,8 @@ const normalizeSchedule = (schedule = {}, employees = [], settings = {}) => {
 
 const AppStateContext = createContext(null);
 
-const appStateReducer = (state, action) => {
+// Exported for tests of the scheduling rules (scheduleRules.test.js).
+export const appStateReducer = (state, action) => {
   switch (action.type) {
     case "UPSERT_EMPLOYEE": {
       const shiftTypes = getShiftTypes(state.settings);
@@ -1920,23 +2180,23 @@ const appStateReducer = (state, action) => {
         return state;
       }
 
-      const operatingHours = normalizeOperatingHours(state.settings.operatingHours);
       const allAssignments = state.schedule.assignments;
       const roleBucket = allAssignments[role] ?? {};
       const currentDayAssignments = roleBucket[employeeId]?.[day] ?? [];
       const hasAssignment = currentDayAssignments.includes(shift);
 
       if (!hasAssignment) {
+        // A hand pick may go over the person's weekly limit (the builder
+        // warns, "Maria would be on 6 of 5 shifts this week"), and may be a
+        // different shift on a day they already work (a second shift). It
+        // can't be a shift they can't work, or the same shift twice that day
+        // under another role.
         const isAvailable = (employee.availability?.[day] ?? []).includes(shift);
-        const assignedShiftCount = countAssignedShiftsForEmployee(allAssignments, employeeId, operatingHours);
-        const maxShiftsPerWeek = normalizeShiftsPerWeek(employee);
-        // Can't work two roles' shifts at the same time — block scheduling
-        // this employee under a different role for the same day+shift.
         const isDoubleBookedElsewhere = Object.entries(allAssignments).some(
           ([otherRole, bucket]) => otherRole !== role && (bucket[employeeId]?.[day] ?? []).includes(shift)
         );
 
-        if (!isAvailable || assignedShiftCount >= maxShiftsPerWeek || isDoubleBookedElsewhere) {
+        if (!isAvailable || isDoubleBookedElsewhere) {
           return state;
         }
       }
@@ -1987,7 +2247,10 @@ const appStateReducer = (state, action) => {
             state.schedule.assignments,
             role,
             state.employees,
-            buildAssignments(state.employees, role, requirements, state.schedule.assignments, shiftTypes, operatingHours),
+            buildAssignments(state.employees, role, requirements, state.schedule.assignments, shiftTypes, operatingHours, {
+              weekDays: getWeekDays(state.settings.weekStartsOn),
+              otherCounts: getOtherLocationShiftCounts(state),
+            }),
             shiftTypes,
             operatingHours
           ),
@@ -2052,7 +2315,8 @@ const appStateReducer = (state, action) => {
           (total, openDay) => total + (nextRoleBucket[employeeId][openDay] ?? []).length,
           0,
         );
-        const assignedOtherRoles = countAssignedShiftsForEmployee(otherRoles, employeeId, operatingHours);
+        const assignedOtherRoles = countAssignedShiftsForEmployee(otherRoles, employeeId, operatingHours)
+          + getOtherLocationShiftCount(state, employeeId);
 
         if (assignedThisRole + assignedOtherRoles >= normalizeShiftsPerWeek(employee)) {
           return;
@@ -2470,6 +2734,11 @@ const appStateReducer = (state, action) => {
     // Applies one incoming Realtime row (another session's edit) into local
     // state. `table`/`row` are already mapped to this file's camelCase shape
     // by supabaseSync before dispatch, so this stays free of column names.
+    case "SET_OTHER_LOCATION_SHIFTS": {
+      const { locationId = null, startDate = "", counts = {} } = action.payload ?? {};
+
+      return { ...state, otherLocationShifts: { locationId, startDate, counts } };
+    }
     case "MERGE_SERVER_RECORD": {
       const { table, eventType, row } = action.payload;
       const shiftTypes = getShiftTypes(state.settings);
@@ -2663,6 +2932,39 @@ export const AppStateProvider = ({ children }) => {
       unsubscribe();
     };
   }, [orgId, canSeeContacts]);
+
+  // Weekly limits count shifts at the organisation's other locations too.
+  // A manager may not be able to read those schedules, so only the counts
+  // are fetched, when the location or week changes. Staff don't need them.
+  const countsLocationId = state.currentLocationId;
+  const countsStartDate = state.schedule.startDate;
+  const countsEndDate = state.schedule.endDate;
+  useEffect(() => {
+    if (!orgId || !canSeeContacts || !state.isHydrated || !countsLocationId || !countsStartDate || !countsEndDate) {
+      return undefined;
+    }
+
+    let isCurrent = true;
+
+    fetchOtherLocationShiftCounts(countsLocationId, countsStartDate, countsEndDate).then((result) => {
+      if (!isCurrent) {
+        return;
+      }
+
+      if (result.error) {
+        console.warn('Could not load shifts at other locations', result.error);
+      }
+
+      dispatch({
+        type: "SET_OTHER_LOCATION_SHIFTS",
+        payload: { locationId: countsLocationId, startDate: countsStartDate, counts: result.counts ?? {} },
+      });
+    });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [orgId, canSeeContacts, state.isHydrated, countsLocationId, countsStartDate, countsEndDate]);
 
   // Diffs the current bundle against what was last confirmed on the server
   // and writes only what changed. `force` re-sends everything (used on

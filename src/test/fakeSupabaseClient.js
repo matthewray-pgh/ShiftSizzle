@@ -224,6 +224,43 @@ export const createFakeSupabaseClient = () => {
         return { data: orgId, error: null };
       }
 
+      // Mirrors migration 0014: counts each person's shifts at the org's
+      // other (non-archived) locations whose real dates fall in the week.
+      if (fnName === 'other_location_shift_counts') {
+        const membership = tables.memberships.find((row) => row.user_id === session?.user?.id && row.status === 'active');
+
+        if (!membership || !['owner', 'manager'].includes(membership.account_role)) {
+          return { data: null, error: { message: 'Only owners and managers can see shift counts' } };
+        }
+
+        const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        const toTime = (iso) => new Date(`${iso}T00:00:00Z`).getTime();
+        const start = toTime(args.p_week_start);
+        const end = toTime(args.p_week_end);
+        const archived = new Set(tables.locations.filter((row) => row.is_archived).map((row) => row.id));
+        const counts = {};
+
+        tables.schedule_records
+          .filter((row) => row.org_id === membership.org_id && row.location_id && row.location_id !== args.p_location_id && !archived.has(row.location_id))
+          .forEach((row) => {
+            const recordStart = toTime(row.start_date);
+            const startDow = new Date(recordStart).getUTCDay();
+
+            Object.entries(row.assignments ?? {}).forEach(([employeeId, byDay]) => {
+              Object.entries(byDay ?? {}).forEach(([day, shifts]) => {
+                const dow = DAY_NAMES.indexOf(day);
+                const date = recordStart + (((dow - startDow + 7) % 7) * 86_400_000);
+
+                if (dow !== -1 && date >= start && date <= end) {
+                  counts[employeeId] = (counts[employeeId] ?? 0) + (shifts ?? []).length;
+                }
+              });
+            });
+          });
+
+        return { data: Object.entries(counts).map(([employee_id, shift_count]) => ({ employee_id, shift_count })), error: null };
+      }
+
       return { data: null, error: { message: `Unknown rpc ${fnName}` } };
     },
 

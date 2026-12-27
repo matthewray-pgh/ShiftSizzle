@@ -140,12 +140,12 @@ describe('Settings view', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Weekdays 9–5' }));
 
     const openInputs = screen.getAllByLabelText('Open').filter((input) => input.type === 'time');
-    // Sun, Mon, Tue, Wed, Thu, Fri, Sat
+    // In week order from the Monday start: Mon, Tue, Wed, Thu, Fri, Sat, Sun
     expect(openInputs.map((input) => input.value)).toEqual([
-      '', '09:00', '09:00', '09:00', '09:00', '09:00', '',
+      '09:00', '09:00', '09:00', '09:00', '09:00', '', '',
     ]);
-    expect(openInputs[1]).toBeEnabled();
-    expect(openInputs[0]).toBeDisabled();
+    expect(openInputs[0]).toBeEnabled();
+    expect(openInputs[6]).toBeDisabled();
   });
 
   it('discards unsaved edits across all sections', async () => {

@@ -88,7 +88,7 @@ describe('Dashboard view', () => {
     // The greeting moved to the shell's navy header (Layout), not this view.
     expect(screen.queryByText('Hello, Jen Ray')).not.toBeInTheDocument();
     expect(screen.getByText('Coverage')).toBeInTheDocument();
-    expect(screen.getByText('Shifts scheduled')).toBeInTheDocument();
+    expect(screen.getByText('Shifts filled')).toBeInTheDocument();
     expect(screen.getByText('Business Hours')).toBeInTheDocument();
 
     // A fresh org has no configured hours yet (operating_hours seeds as
@@ -152,8 +152,8 @@ describe('Dashboard view', () => {
       ],
     });
 
-    expect(screen.getByText('Shifts scheduled')).toBeInTheDocument();
-    const assignedCard = screen.getByText('Shifts scheduled').closest('.dashboard__metric');
+    expect(screen.getByText('Shifts filled')).toBeInTheDocument();
+    const assignedCard = screen.getByText('Shifts filled').closest('.dashboard__metric');
     const openCard = screen.getByText('Spots to fill').closest('.dashboard__metric');
 
     expect(assignedCard.querySelector('.dashboard__metric-value')).toHaveTextContent('1');
@@ -194,7 +194,7 @@ describe('Dashboard view', () => {
     expect(screen.getByText('Patio opens for summer.')).toBeInTheDocument();
     expect(screen.queryByText('Draft notes for the future week.')).not.toBeInTheDocument();
 
-    const assignedCard = screen.getByText('Shifts scheduled').closest('.dashboard__metric');
+    const assignedCard = screen.getByText('Shifts filled').closest('.dashboard__metric');
     const openCard = screen.getByText('Spots to fill').closest('.dashboard__metric');
 
     expect(assignedCard.querySelector('.dashboard__metric-value')).toHaveTextContent('1');
@@ -339,7 +339,7 @@ describe('Dashboard view', () => {
     });
 
     // Manager-only content is gone — including the team-scoped summary cards
-    expect(screen.queryByText('Shifts scheduled')).not.toBeInTheDocument();
+    expect(screen.queryByText('Shifts filled')).not.toBeInTheDocument();
     expect(screen.queryByText('Spots to fill')).not.toBeInTheDocument();
     expect(screen.queryByText('Needs review')).not.toBeInTheDocument();
     expect(screen.queryByText('Publish Status')).not.toBeInTheDocument();
@@ -349,7 +349,7 @@ describe('Dashboard view', () => {
     // Staff instead get their own personal summary cards
     expect(screen.getByText('My shifts this week')).toBeInTheDocument();
     expect(screen.getByText('Next shift')).toBeInTheDocument();
-    expect(screen.getByText('Open to pick up')).toBeInTheDocument();
+    expect(screen.getByText('Spots to pick up')).toBeInTheDocument();
 
     // Content for every employee is still there
     expect(screen.getByText('My Schedule')).toBeInTheDocument();
@@ -422,7 +422,7 @@ describe('Dashboard view', () => {
 
     const card = screen.getByText('Finish your schedule').closest('.dashboard__resume');
 
-    expect(within(card).getByText(/Manager · 1 open/)).toBeInTheDocument();
+    expect(within(card).getByText(/Manager · 1 spot/)).toBeInTheDocument();
     const link = within(card).getByRole('link', { name: 'Resume schedule' });
     expect(link).toHaveAttribute('href', '/schedule/build?weekStart=2026-05-24&role=Manager&day=Tuesday');
   });

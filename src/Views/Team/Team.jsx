@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { Button, ContentPanel, InputField, StatusBadge } from '../../Components';
-import { DAYS, getOpenDays, getShiftName, getShiftTypes, getTeamRoles, useAppState } from '../../state/AppState';
+import { DAYS, getOpenDays, getShiftName, getShiftTypes, getTeamRoles, getWeekDays, useAppState } from '../../state/AppState';
 import { useAuth } from '../../state/AuthState';
 import { supabase } from '../../lib/supabaseClient';
 import {
@@ -1171,7 +1171,7 @@ export const Team = () => {
                         </button>
                       </div>
                       <div className="team__availability-grid">
-                        {DAYS.map((day) => {
+                        {getWeekDays(settings.weekStartsOn).map((day) => {
                           const dayAvailability = form.availability[day] ?? [];
 
                           return (
