@@ -37,6 +37,23 @@ describe('aiSetupToSettingsPayload', () => {
     expect(payload.weekStartsOn).toBe('Monday');
   });
 
+  it('keys coverage by shift id and reuses ids from the organisation\'s other locations', () => {
+    // This location has its own "Open" and "Close" (the defaults); "Bad"
+    // only exists at another location.
+    const payload = aiSetupToSettingsPayload(SAMPLE_SETUP, {}, { orgShiftDefs: [{ id: 'sh_elsewhere', name: 'Bad' }] });
+    const [open, close, bad] = payload.shiftDefs;
+
+    expect([open.id, close.id, bad.id]).toEqual(['sh_open', 'sh_close', 'sh_elsewhere']);
+    expect(payload.roleCoverage.Barista.Monday).toEqual({ [open.id]: 2, [close.id]: 1 });
+  });
+
+  it('keeps at most 5 distinct shifts', () => {
+    const labels = ['A', 'B', 'A', 'C', 'D', 'E', 'F'];
+    const payload = aiSetupToSettingsPayload({ ...SAMPLE_SETUP, shift_types: labels.map((label) => ({ label })) });
+
+    expect(payload.shiftDefs.map((def) => def.name)).toEqual(['A', 'B', 'C', 'D', 'E']);
+  });
+
   it('fills all 7 days and closes days the model marked closed', () => {
     const payload = aiSetupToSettingsPayload(SAMPLE_SETUP);
 

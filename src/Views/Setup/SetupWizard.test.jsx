@@ -1,26 +1,19 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { renderView } from '../../test/renderView';
+import { AppStateProvider, DAYS, DEFAULT_SHIFT_DEFS, getCurrentWeekStartDate, useAppState } from '../../state/AppState';
+import { AuthProvider } from '../../state/AuthState';
+import { readSetupProgress } from '../../state/setupProgress';
+import { HydrationGate } from '../../test/renderView';
+import { seedFakeSupabase } from '../../test/fakeSupabaseClient';
 import { SetupWizard } from './SetupWizard';
 
-const mockNavigate = vi.fn();
-
-vi.mock('react-router-dom', async () => {
-  const actual = await vi.importActual('react-router-dom');
-  return { ...actual, useNavigate: () => mockNavigate };
-});
-
 const mockRequestAiSetup = vi.fn();
-const mockRequestTunedCoverage = vi.fn();
 
 vi.mock('../../state/aiAssist', async () => {
   const actual = await vi.importActual('../../state/aiAssist');
-  return {
-    ...actual,
-    requestAiSetup: (...args) => mockRequestAiSetup(...args),
-    requestTunedCoverage: (...args) => mockRequestTunedCoverage(...args),
-  };
+  return { ...actual, requestAiSetup: (...args) => mockRequestAiSetup(...args) };
 });
 
 vi.mock('../../lib/supabaseClient', async () => {
@@ -37,266 +30,453 @@ const resetFakeSupabase = () => {
   supabase.__setSession(null);
 };
 
+// The latest app state, so tests can check what the wizard saved.
+let latest = null;
+const StateProbe = () => {
+  latest = useAppState().state;
+  return null;
+};
+
+const openHours = (openTime = '09:00', closeTime = '17:00', closed = []) =>
+  Object.fromEntries(DAYS.map((day) => [day, closed.includes(day)
+    ? { isOpen: false, openTime: '', closeTime: '' }
+    : { isOpen: true, openTime, closeTime }]));
+
+// A brand-new account: no hours, the untouched default shifts, nobody on
+// the team.
+const FRESH = { employees: [], settings: { shiftDefs: DEFAULT_SHIFT_DEFS, teamRoles: ['Manager', 'Server', 'Host', 'Bartender', 'Cook'] } };
+
+// A business that's already set up: open every day, two named shifts, one
+// server on each.
+const SET_UP = {
+  settings: {
+    businessName: 'Test Diner',
+    weekStartsOn: 'Monday',
+    teamRoles: ['Server', 'Cook'],
+    shiftDefs: [
+      { id: 'sh_open', name: 'Breakfast', start: '07:00', end: '' },
+      { id: 'sh_close', name: 'Dinner', start: '16:00', end: '' },
+    ],
+    operatingHours: openHours(),
+    roleCoverage: { Server: Object.fromEntries(DAYS.map((day) => [day, { sh_open: 1, sh_close: 1 }])) },
+  },
+  employees: [{ id: 'e1', name: 'Maria Lopez', roles: ['Server'], shiftsPerWeek: 4, status: 'active' }],
+};
+
+const renderWizard = async (seed = FRESH, entry = '/setup') => {
+  seedFakeSupabase(supabase, { employeeId: null, ...seed });
+  const view = render(
+    <MemoryRouter initialEntries={[entry]}>
+      <AuthProvider>
+        <AppStateProvider>
+          <HydrationGate>
+            <StateProbe />
+            <Routes>
+              <Route path="/setup" element={<SetupWizard />} />
+              <Route path="/" element={<div><h1>Home page</h1><Link to="/setup">Continue setup</Link></div>} />
+              <Route path="/more" element={<div><h1>More page</h1><Link to="/setup?from=more">Guided setup</Link></div>} />
+              <Route path="/team" element={<h1>Team page</h1>} />
+            </Routes>
+          </HydrationGate>
+        </AppStateProvider>
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+  await screen.findByRole('heading', { level: 1 });
+  return view;
+};
+
+const click = (name) => fireEvent.click(screen.getByRole('button', { name }));
+const heading = (name) => screen.findByRole('heading', { level: 1, name });
+const progress = () => readSetupProgress('test-org', latest.currentLocationId);
+
+// Business step: name the business, pick a type, Continue.
+const startWith = async (typeName = /Full-service restaurant/) => {
+  fireEvent.change(screen.getByLabelText('Business name'), { target: { value: 'Test Diner' } });
+  fireEvent.click(screen.getByRole('radio', { name: typeName }));
+  click('Continue');
+  await heading('When are you open?');
+};
+
+const toShifts = async () => {
+  click('These hours look right');
+  await heading('Name your shifts');
+};
+
+const toTeam = async () => {
+  click('Continue');
+  await heading("Who's on your team?");
+};
+
+const addPerson = (name, { limit } = {}) => {
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: name } });
+  if (limit !== undefined) {
+    const group = screen.getByRole('group', { name: 'Shifts per week for this person' });
+    const current = Number(within(group).getByRole('status').textContent);
+    for (let n = current; n > limit; n -= 1) fireEvent.click(within(group).getByRole('button', { name: /Fewer/ }));
+    for (let n = current; n < limit; n += 1) fireEvent.click(within(group).getByRole('button', { name: /More/ }));
+  }
+  click(`Add ${name}`);
+};
+
 beforeEach(() => {
-  mockNavigate.mockClear();
   mockRequestAiSetup.mockReset();
-  mockRequestTunedCoverage.mockReset();
   resetFakeSupabase();
+  window.localStorage.clear();
+  latest = null;
 });
 
-const renderWizard = () => renderView(SetupWizard, { employees: [], settings: {} });
-
-const clickContinue = () => fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-
-describe('SetupWizard', () => {
-  it('walks template -> hours -> shift types -> team roles -> coverage -> team -> build and lands in the builder', async () => {
+describe('SetupWizard: the four steps', () => {
+  it('walks Business, Hours, Shifts and Team, then shows the first draft and goes Home', async () => {
     await renderWizard();
 
-    // Step 1: nothing is preselected, so Continue waits for a business type.
+    expect(screen.getByText('Step 1 of 4')).toBeInTheDocument();
+    // Nothing is chosen yet, so Continue waits.
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('radio', { name: /Cafe \/ coffee shop/ }));
-    clickContinue();
+    // All six business types, with "Something else" last.
+    const types = within(screen.getByRole('radiogroup', { name: 'What kind of business is it?' })).getAllByRole('radio');
+    expect(types).toHaveLength(7);
+    expect(types[6]).toHaveTextContent('Something else');
 
-    // Hours are pre-filled from the template; the week start is confirmed
-    // here, defaulting to Monday.
-    expect(await screen.findByText('Confirm your hours')).toBeInTheDocument();
-    const openInputs = screen.getAllByLabelText('Open');
-    expect(openInputs.some((input) => input.value === '06:00')).toBe(true);
-    expect(screen.getByRole('button', { name: 'Mon' })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Wed' }));
-    expect(screen.getByRole('button', { name: 'Wed' })).toHaveAttribute('aria-pressed', 'true');
-    clickContinue();
+    await startWith();
+    expect(screen.getByText('Step 2 of 4')).toBeInTheDocument();
+    expect(screen.getByText('Monday to Friday')).toBeInTheDocument();
+    expect(screen.getByText('11:00 AM – 10:00 PM')).toBeInTheDocument();
+    expect(screen.getByText('Saturday and Sunday')).toBeInTheDocument();
 
-    // Shift types and team roles are review stops shared with Settings —
-    // same components, so nothing to assert here beyond reaching them.
-    expect(await screen.findByText('Confirm your shift types')).toBeInTheDocument();
-    clickContinue();
+    await toShifts();
+    expect(screen.getByLabelText('Name of shift 1')).toHaveValue('Opening');
+    expect(screen.getByLabelText('Name of shift 2')).toHaveValue('Midday');
+    expect(screen.getByLabelText('Name of shift 3')).toHaveValue('Closing');
+    expect(screen.getByText('35 shifts a week.')).toBeInTheDocument();
+    // No end time is asked for.
+    expect(screen.queryByText(/ends/i)).not.toBeInTheDocument();
 
-    expect(await screen.findByText('Confirm your team roles')).toBeInTheDocument();
-    clickContinue();
+    await toTeam();
+    addPerson('Maria');
+    click('Draft my first week');
 
-    // Coverage targets — the week heatmap, opened on the first open day's
-    // first shift with a stepper per team role.
-    expect(await screen.findByText('Confirm coverage targets')).toBeInTheDocument();
-    expect(screen.getByRole('group', { name: 'Coverage targets by day and shift' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add one Barista' })).toBeInTheDocument();
-    clickContinue();
+    await heading('Your first draft is ready');
+    expect(screen.getByText('Nothing is sent to your team until you publish.')).toBeInTheDocument();
+    expect(screen.queryByText(/open shift/i)).not.toBeInTheDocument();
 
-    // Add a team member.
-    expect(await screen.findByText('Add your team')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Sam Rivera' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Barista' }));
-    fireEvent.click(screen.getByRole('button', { name: /Add to team/ }));
-    expect(await screen.findByText('Sam Rivera')).toBeInTheDocument();
-    clickContinue();
-
-    // Summary reflects the work, and finishing routes to the builder.
-    expect(await screen.findByText("You're set up")).toBeInTheDocument();
-    expect(screen.getByText(/1\s*$/)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Open the builder' }));
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/schedule/build'));
+    click('Continue with this draft');
+    await heading('Home page');
+    expect(progress().finished).toBe(true);
   });
 
-  it('adjusts a shift type\'s time on the shift types step', async () => {
+  it('gives the template shifts the same ids create_location uses', async () => {
     await renderWizard();
+    await startWith();
 
-    fireEvent.click(screen.getByRole('radio', { name: /Cafe \/ coffee shop/ }));
-    clickContinue();
+    expect(latest.settings.shiftDefs.map((def) => [def.name, def.id])).toEqual([
+      ['Opening', 'sh_open'], ['Midday', 'sh_mid'], ['Closing', 'sh_close'],
+    ]);
+  });
+});
 
-    // Times sit inline per shift type now (Settings' own Shift Types
-    // section), not behind a separate collapsed disclosure.
-    expect(await screen.findByText('Confirm your hours')).toBeInTheDocument();
-    clickContinue();
-    expect(await screen.findByText('Confirm your shift types')).toBeInTheDocument();
-    const starts = screen.getAllByLabelText('Start');
-    expect(starts[0]).toHaveValue('06:00'); // from the Cafe template
-    fireEvent.change(starts[0], { target: { value: '05:30' } });
-    expect(screen.getAllByLabelText('Start')[0]).toHaveValue('05:30');
+describe('SetupWizard: Shifts step', () => {
+  it('renames, adds up to five, removes, and saves with the right ids', async () => {
+    await renderWizard(SET_UP, '/setup?step=shifts');
+    await heading('Name your shifts');
+
+    fireEvent.change(screen.getByLabelText('Name of shift 1'), { target: { value: 'Brunch' } });
+    click('+ Add a shift');
+    fireEvent.change(screen.getByLabelText('Name of shift 3'), { target: { value: 'Late' } });
+    click('+ Add a shift');
+    click('+ Add a shift');
+    fireEvent.change(screen.getByLabelText('Name of shift 4'), { target: { value: 'Four' } });
+    fireEvent.change(screen.getByLabelText('Name of shift 5'), { target: { value: 'Five' } });
+
+    // Five is the most.
+    expect(screen.queryByRole('button', { name: '+ Add a shift' })).not.toBeInTheDocument();
+    expect(screen.getByText('You can have up to 5 shifts.')).toBeInTheDocument();
+
+    click('Remove Five');
+    click('Remove Four');
+    expect(screen.getByRole('button', { name: '+ Add a shift' })).toBeInTheDocument();
+
+    await toTeam();
+    const defs = latest.settings.shiftDefs;
+    expect(defs.map((def) => def.name)).toEqual(['Brunch', 'Dinner', 'Late']);
+    // A renamed shift keeps its id; a new one gets a new one.
+    expect(defs[0].id).toBe('sh_open');
+    expect(defs[1].id).toBe('sh_close');
+    expect(defs[2].id).not.toMatch(/^sh_(open|close)$/);
+    expect(defs[2].end).toBe('');
   });
 
-  it('lets you jump between reached steps from the progress bar, but locks ones ahead of the template', async () => {
+  it('blocks blank and duplicate names', async () => {
+    await renderWizard(SET_UP, '/setup?step=shifts');
+    await heading('Name your shifts');
+
+    // A just-added row isn't an error until Continue is pressed.
+    click('+ Add a shift');
+    expect(screen.queryByText('Give every shift a name.')).not.toBeInTheDocument();
+    click('Continue');
+    expect(screen.getByText('Give every shift a name.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Name of shift 3')).toHaveFocus();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Name your shifts');
+
+    fireEvent.change(screen.getByLabelText('Name of shift 3'), { target: { value: 'dinner' } });
+    expect(screen.getByText("Two shifts can't have the same name.")).toBeInTheDocument();
+    click('Continue');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Name your shifts');
+
+    fireEvent.change(screen.getByLabelText('Name of shift 3'), { target: { value: 'Late' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await toTeam();
+  });
+
+  it('adds and removes people needed on the shift\'s main role, showing the breakdown', async () => {
+    await renderWizard(FRESH);
+    await startWith();
+    await toShifts();
+
+    // Opening: Server 1 · Cook 1 → one more goes to Server (first on a tie).
+    expect(screen.getAllByText('People needed: Server 1 · Cook 1')).toHaveLength(2);
+    click('One more person for Opening');
+    expect(screen.getByText('People needed: Server 2 · Cook 1')).toBeInTheDocument();
+    // Fewer comes off the last role in the template's order first.
+    click('One fewer person for Opening');
+    expect(screen.getByText('People needed: Server 2')).toBeInTheDocument();
+    expect(screen.getByText('35 shifts a week.')).toBeInTheDocument();
+    click('One fewer person for Opening');
+    expect(screen.getAllByText('People needed: Server 1')).toHaveLength(2); // Opening and Midday
+    expect(screen.getByText('28 shifts a week.')).toBeInTheDocument();
+  });
+
+  it('changes the estimate with the usual shifts per person', async () => {
+    await renderWizard(FRESH);
+    await startWith();
+    await toShifts();
+
+    const estimate = () => screen.getByText(/you'll need about/).textContent;
+    expect(estimate()).toMatch(/about 7 people/);
+
+    const usual = screen.getByRole('group', { name: 'Usual shifts per person per week' });
+    fireEvent.click(within(usual).getByRole('button', { name: 'Fewer usual shifts per person' }));
+    expect(estimate()).toMatch(/about 9 people/); // 35 / 4
+
+    fireEvent.click(within(usual).getByRole('button', { name: 'More usual shifts per person' }));
+    fireEvent.click(within(usual).getByRole('button', { name: 'More usual shifts per person' }));
+    expect(estimate()).toMatch(/about 6 people/); // 35 / 6
+
+    await toTeam();
+    expect(latest.settings.usualShiftsPerWeek).toBe(6);
+  });
+
+  it('asks before removing a shift that saved schedules use', async () => {
+    const weekStart = getCurrentWeekStartDate('Monday');
+    await renderWizard({
+      ...SET_UP,
+      schedules: [{ startDate: weekStart, role: 'Server', status: 'draft', assignments: { e1: { Monday: ['sh_close'] } } }],
+    }, '/setup?step=shifts');
+    await heading('Name your shifts');
+
+    click('Remove Dinner');
+    const sheet = await screen.findByRole('dialog', { name: 'Remove Dinner?' });
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Keep it' }));
+    expect(screen.getByLabelText('Name of shift 2')).toHaveValue('Dinner');
+
+    click('Remove Dinner');
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(screen.queryByLabelText('Name of shift 2')).not.toBeInTheDocument());
+  });
+});
+
+describe('SetupWizard: Team step', () => {
+  it('starts each person at the usual number, lets their own number override it, and adds up what they can cover', async () => {
+    await renderWizard({ ...FRESH, settings: { ...FRESH.settings, usualShiftsPerWeek: 5 } });
+    await startWith();
+    await toShifts();
+    await toTeam();
+
+    // Continue is never blocked, even with nobody added.
+    expect(screen.getByRole('button', { name: 'Draft my first week' })).toBeEnabled();
+    expect(screen.getByText('Each person sets which days they can work when they sign in.')).toBeInTheDocument();
+
+    addPerson('Maria', { limit: 4 });
+    addPerson('Sam', { limit: 0 });
+    addPerson('Ana');
+
+    expect(screen.getByText('Server · 4 shifts a week')).toBeInTheDocument();
+    expect(screen.getByText('Server · not scheduled yet')).toBeInTheDocument();
+    expect(screen.getByText('Server · 5 shifts a week')).toBeInTheDocument();
+    expect(screen.getByText('3 people added. Together they can cover about 9 of your 35 shifts.')).toBeInTheDocument();
+
+    const saved = Object.fromEntries(latest.employees.map((employee) => [employee.name, employee.shiftsPerWeek]));
+    expect(saved).toEqual({ Maria: 4, Sam: 0, Ana: 5 });
+  });
+
+  it('keeps an optional email, and adds the person without one if it looks wrong', async () => {
+    await renderWizard(SET_UP, '/setup?step=team');
+    await heading("Who's on your team?");
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Jo' } });
+    fireEvent.change(screen.getByLabelText('Email (optional)'), { target: { value: 'jo@example.com' } });
+    click('Add Jo');
+    expect(latest.employees.find((employee) => employee.name === 'Jo').email).toBe('jo@example.com');
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Pat' } });
+    fireEvent.change(screen.getByLabelText('Email (optional)'), { target: { value: 'not an email' } });
+    expect(screen.getByText("That email doesn't look right.")).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add Pat' })).toBeDisabled();
+  });
+
+  it('asks before replacing a week that already has a schedule', async () => {
+    const weekStart = getCurrentWeekStartDate('Monday');
+    await renderWizard({
+      ...SET_UP,
+      schedules: [{ startDate: weekStart, role: 'Server', status: 'published', assignments: { e1: { Tuesday: ['sh_open'] } } }],
+    }, '/setup?step=team');
+    await heading("Who's on your team?");
+
+    click('Draft my first week');
+    const sheet = await screen.findByRole('dialog', { name: 'This week already has a schedule' });
+    expect(within(sheet).getByText(/Your team stops seeing this week until you publish it again/)).toBeInTheDocument();
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Leave it as it is' }));
+
+    await heading('Your first draft is ready');
+    expect(latest.schedule.assignments.Server.e1.Tuesday).toEqual(['sh_open']);
+    expect(latest.schedule.status).toBe('published');
+  });
+});
+
+describe('SetupWizard: the three fixed bugs', () => {
+  it('resumes at Hours after leaving there, instead of skipping the review', async () => {
     await renderWizard();
+    await startWith();
 
-    // Before a template is committed, only "Business type" is reachable.
-    expect(screen.getByRole('button', { name: /Business type/ })).toBeDisabled(); // current
-    expect(screen.getByRole('button', { name: /Coverage/ })).toBeDisabled();
+    click('Save and exit');
+    await heading('Home page');
 
-    fireEvent.click(screen.getByRole('radio', { name: /Cafe \/ coffee shop/ }));
-    clickContinue();
-    expect(await screen.findByText('Confirm your hours')).toBeInTheDocument();
-
-    // Now the earlier + reached steps are clickable.
-    fireEvent.click(screen.getByRole('button', { name: /Coverage/ }));
-    expect(await screen.findByText('Confirm coverage targets')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /Business type/ }));
-    expect(await screen.findByText('What kind of business is this?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: 'Continue setup' }));
+    await heading('When are you open?');
   });
 
-  // template -> hours -> shift types -> team roles -> coverage.
-  const walkToCoverage = async () => {
+  it('keeps a typed name when leaving the Team step without pressing Add', async () => {
+    await renderWizard(SET_UP, '/setup?step=team');
+    await heading("Who's on your team?");
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Typed Only' } });
+    click('Save and exit');
+    await heading('Home page');
+    expect(latest.employees.map((employee) => employee.name)).toContain('Typed Only');
+
+    fireEvent.click(screen.getByRole('link', { name: 'Continue setup' }));
+    await heading("Who's on your team?");
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Also Typed' } });
+    click('Draft my first week');
+    await heading('Your first draft is ready');
+    expect(latest.employees.map((employee) => employee.name)).toContain('Also Typed');
+  });
+
+  it('keeps edited hours after going back to Business and pressing Continue', async () => {
     await renderWizard();
+    await startWith();
 
-    fireEvent.click(screen.getByRole('radio', { name: /Cafe \/ coffee shop/ }));
-    clickContinue();
-    expect(await screen.findByText('Confirm your hours')).toBeInTheDocument();
-    clickContinue();
-    expect(await screen.findByText('Confirm your shift types')).toBeInTheDocument();
-    clickContinue();
-    expect(await screen.findByText('Confirm your team roles')).toBeInTheDocument();
-    clickContinue();
-    expect(await screen.findByText('Confirm coverage targets')).toBeInTheDocument();
-  };
+    click('Edit Monday to Friday');
+    const sheet = await screen.findByRole('dialog', { name: 'Monday to Friday' });
+    fireEvent.change(within(sheet).getByLabelText('Closes'), { target: { value: '20:00' } });
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Save' }));
+    expect(screen.getByText('11:00 AM – 8:00 PM')).toBeInTheDocument();
+    await toShifts();
 
-  it('adjusts coverage for the location from the coverage step', async () => {
-    mockRequestTunedCoverage.mockResolvedValue({
-      ok: true,
-      coverageByRole: { Barista: { Open: 5 } },
-      summary: 'Bumped opening baristas for the weekend rush.',
-    });
+    click('Back');
+    await heading('When are you open?');
+    click('Back');
+    await heading("Let's set up your week");
+    click('Continue');
 
-    await walkToCoverage();
-    expect(mockRequestTunedCoverage).not.toHaveBeenCalled();
+    await heading('When are you open?');
+    expect(screen.getByText('11:00 AM – 8:00 PM')).toBeInTheDocument();
+    expect(latest.settings.operatingHours.Monday.closeTime).toBe('20:00');
+  });
+});
 
-    fireEvent.change(screen.getByLabelText('What should we know about your location?'), {
-      target: { value: 'Busy weekend brunch, seats about 40.' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Adjust staffing' }));
+describe('SetupWizard: running it again', () => {
+  it('starts at Business with the current setup kept, asks before a different type replaces it, and exits to More', async () => {
+    await renderWizard(SET_UP, '/more');
+    fireEvent.click(screen.getByRole('link', { name: 'Guided setup' }));
+    await heading("Let's set up your week");
 
-    expect(await screen.findByText('Bumped opening baristas for the weekend rush.')).toBeInTheDocument();
-    expect(mockRequestTunedCoverage).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        templateLabel: 'Cafe / coffee shop',
-        roles: ['Shift Lead', 'Barista', 'Cook'],
-        note: 'Busy weekend brunch, seats about 40.',
-      }),
-    );
-    // The first open day's Open shift is selected by default.
-    expect(screen.getByLabelText('Barista needed')).toHaveTextContent('5');
+    expect(screen.getByRole('radio', { name: /Keep my current setup/ })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByLabelText('Business name')).toHaveValue('Test Diner');
+
+    fireEvent.click(screen.getByRole('radio', { name: /Cafe or coffee shop/ }));
+    click('Continue');
+    const sheet = await screen.findByRole('dialog', { name: 'Use the Cafe or coffee shop setup?' });
+    expect(within(sheet).getByText('Breakfast, Dinner')).toBeInTheDocument();
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Keep my setup' }));
+
+    expect(latest.settings.shiftDefs.map((def) => def.name)).toEqual(['Breakfast', 'Dinner']);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent("Let's set up your week");
+
+    // Keeping the current setup goes on without changing anything.
+    fireEvent.click(screen.getByRole('radio', { name: /Keep my current setup/ }));
+    click('Continue');
+    await heading('When are you open?');
+    expect(latest.settings.shiftDefs.map((def) => def.name)).toEqual(['Breakfast', 'Dinner']);
+
+    click('Save and exit');
+    await heading('More page');
   });
 
-  it('leaves the numbers alone and says why when the adjustment fails', async () => {
-    mockRequestTunedCoverage.mockResolvedValue({ error: 'The AI service took too long to respond. Try again.' });
+  it('replaces the setup only after the owner agrees, and never removes people', async () => {
+    await renderWizard(SET_UP, '/setup?from=more');
 
-    await walkToCoverage();
-    const before = screen.getByLabelText('Barista needed').textContent;
+    fireEvent.click(screen.getByRole('radio', { name: /Cafe or coffee shop/ }));
+    click('Continue');
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Replace it' }));
 
-    fireEvent.change(screen.getByLabelText('What should we know about your location?'), { target: { value: 'A small cafe.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Adjust staffing' }));
-
-    expect(await screen.findByText(/Couldn't adjust staffing — your numbers are unchanged\. The AI service took too long/)).toBeInTheDocument();
-    expect(screen.getByLabelText('Barista needed')).toHaveTextContent(before);
+    await heading('When are you open?');
+    expect(latest.settings.shiftDefs.map((def) => def.name)).toEqual(['Opening', 'Midday', 'Closing']);
+    expect(latest.employees.map((employee) => employee.name)).toEqual(['Maria Lopez']);
   });
+});
 
-  it('lets a manager skip the template and set up manually', async () => {
-    await renderWizard();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Set up manually' }));
-    expect(mockNavigate).toHaveBeenCalledWith('/settings');
-  });
-
-  it('resumes at the first step that is not yet complete', async () => {
-    await renderView(SetupWizard, {
-      employees: [],
-      settings: {
-        weekStartsOn: 'Monday',
-        operatingHours: { Monday: { isOpen: true, openTime: '09:00', closeTime: '17:00' } },
-      },
-    });
-
-    // Week + hours are done, coverage isn't — open straight on the coverage
-    // step (shift types / team roles are review-only stops, never gates).
-    expect(screen.getByRole('heading', { name: 'Confirm coverage targets' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'What kind of business is this?' })).not.toBeInTheDocument();
-  });
-
-  it('links from the team step to the Team page for a bulk import', async () => {
-    await renderView(SetupWizard, {
-      employees: [],
-      settings: {
-        weekStartsOn: 'Monday',
-        operatingHours: { Monday: { isOpen: true, openTime: '09:00', closeTime: '17:00' } },
-        roleCoverage: { Manager: { Monday: { Open: 1 } } },
-      },
-    });
-
-    expect(screen.getByRole('heading', { name: 'Add your team' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Import a CSV or scan IDs on the Team page/ }));
-    expect(mockNavigate).toHaveBeenCalledWith('/team');
-  });
-
-  it('warns on the build step when the team was skipped, and sends you back to fix it', async () => {
-    await renderView(SetupWizard, {
-      employees: [],
-      settings: {
-        weekStartsOn: 'Monday',
-        operatingHours: { Monday: { isOpen: true, openTime: '09:00', closeTime: '17:00' } },
-        roleCoverage: { Manager: { Monday: { Open: 1 } } },
-      },
-    });
-
-    expect(screen.getByRole('heading', { name: 'Add your team' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }));
-
-    expect(await screen.findByText("You're set up")).toBeInTheDocument();
-    expect(screen.getByText(/You don't have any team members yet/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Build my first week' })).toBeDisabled();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Go back to Team' }));
-    expect(await screen.findByRole('heading', { name: 'Add your team' })).toBeInTheDocument();
-  });
-
-  it('generates the setup from a description and advances to review', async () => {
+describe('SetupWizard: describing the business', () => {
+  it('drafts a setup from a description using the organisation\'s shift ids', async () => {
     mockRequestAiSetup.mockResolvedValue({
       ok: true,
-      summary: 'Bakery open Tue–Sun, early mornings.',
       payload: {
-        shiftTypes: ['Open', 'Close'],
-        shiftTimes: {},
-        teamRoles: ['Baker', 'Counter'],
-        operatingHours: Object.fromEntries(
-          ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((day) => [
-            day,
-            day === 'Monday'
-              ? { isOpen: false, openTime: '', closeTime: '' }
-              : { isOpen: true, openTime: '06:00', closeTime: '15:00' },
-          ]),
-        ),
-        roleCoverage: { Baker: { Tuesday: { Open: 2 } }, Counter: { Tuesday: { Open: 1 } } },
+        shiftDefs: [{ id: 'sh_open', name: 'Morning', start: '06:00', end: '' }],
+        teamRoles: ['Baker'],
+        operatingHours: openHours('06:00', '15:00', ['Monday']),
+        roleCoverage: { Baker: { Tuesday: { sh_open: 2 } } },
         weekStartsOn: 'Tuesday',
       },
     });
-
     await renderWizard();
 
+    fireEvent.change(screen.getByLabelText('Business name'), { target: { value: 'Crumb' } });
+    fireEvent.click(screen.getByRole('radio', { name: /Something else/ }));
     fireEvent.change(screen.getByLabelText('Tell us about your business'), {
-      target: { value: 'A neighborhood bakery, open early Tuesday through Sunday.' },
+      target: { value: 'A neighbourhood bakery, open early Tuesday to Sunday.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Generate my setup' }));
+    click('Continue');
 
-    // Hours is the first stop after generating, and carries the AI's summary.
-    expect(await screen.findByText('Confirm your hours')).toBeInTheDocument();
+    await heading('When are you open?');
     expect(mockRequestAiSetup).toHaveBeenCalledOnce();
-    expect(screen.getByText('Bakery open Tue–Sun, early mornings.')).toBeInTheDocument();
-    // The week start the description stated is what the Hours step shows.
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Tue' })).toHaveAttribute('aria-pressed', 'true'));
+    const [, text, , options] = mockRequestAiSetup.mock.calls[0];
+    expect(text).toMatch(/bakery/);
+    expect(options.orgShiftDefs.map((def) => def.id)).toContain('sh_open');
+    expect(latest.settings.shiftDefs.map((def) => def.name)).toEqual(['Morning']);
+    expect(screen.getByText('Tuesday to Sunday')).toBeInTheDocument();
+    expect(screen.getByText('Closed')).toBeInTheDocument();
   });
 
-  it('falls back to the template list when AI setup is not deployed', async () => {
+  it('hides "Something else" when describing isn\'t available', async () => {
     mockRequestAiSetup.mockResolvedValue({ error: 'ai-unavailable' });
-
     await renderWizard();
 
-    fireEvent.change(screen.getByLabelText('Tell us about your business'), {
-      target: { value: 'A small taco shop open every day for lunch and dinner.' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Generate my setup' }));
+    fireEvent.change(screen.getByLabelText('Business name'), { target: { value: 'Crumb' } });
+    fireEvent.click(screen.getByRole('radio', { name: /Something else/ }));
+    fireEvent.change(screen.getByLabelText('Tell us about your business'), { target: { value: 'A small taco shop.' } });
+    click('Continue');
 
-    // The describe box quietly goes away, leaving the templates.
-    await waitFor(() => expect(screen.queryByLabelText('Tell us about your business')).not.toBeInTheDocument());
-    expect(screen.getByRole('radiogroup', { name: 'Business type' })).toBeInTheDocument();
-    expect(screen.getByText('Start from a common setup')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('radio', { name: /Something else/ })).not.toBeInTheDocument());
+    expect(screen.getByText(/Describing your business isn't available right now/)).toBeInTheDocument();
   });
 });

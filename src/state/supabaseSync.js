@@ -73,6 +73,7 @@ const mapLocationRowToLocation = (row) => ({
   weekStartsOn: row.week_starts_on,
   operatingHours: row.operating_hours,
   roleCoverage: row.role_coverage ?? {},
+  usualShiftsPerWeek: row.usual_shifts_per_week,
   isArchived: row.is_archived,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
@@ -88,6 +89,7 @@ const mapLocationToLocationRow = (orgId, location) => ({
   week_starts_on: location.weekStartsOn,
   operating_hours: location.operatingHours,
   role_coverage: location.roleCoverage ?? {},
+  usual_shifts_per_week: location.usualShiftsPerWeek ?? 5,
   is_archived: location.isArchived ?? false,
 });
 

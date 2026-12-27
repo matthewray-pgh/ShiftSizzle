@@ -1,8 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAppState } from '../../state/AppState';
+import { useAuth } from '../../state/AuthState';
+import { writeSetupProgress } from '../../state/setupProgress';
 import { renderView } from '../../test/renderView';
 import { Dashboard } from './Dashboard';
 
@@ -446,5 +448,62 @@ describe('Dashboard view', () => {
     });
 
     expect(screen.queryByText('Finish your schedule')).not.toBeInTheDocument();
+  });
+
+  describe('Next steps after guided setup', () => {
+    beforeEach(() => {
+      window.localStorage.clear();
+    });
+
+    // Marks guided setup as finished on this device for the signed-in org
+    // and current location, then shows the Dashboard.
+    const DashboardAfterSetup = () => {
+      const { membership } = useAuth();
+      const { state } = useAppState();
+      writeSetupProgress(membership.orgId, state.currentLocationId, { step: 'done', finished: true });
+      return <Dashboard />;
+    };
+
+    it('shows add people, invite and look over the draft once setup is finished', async () => {
+      await renderView(DashboardAfterSetup);
+
+      const card = screen.getByRole('region', { name: 'Next steps' });
+      expect(within(card).getByRole('link', { name: /Add people/ })).toHaveAttribute('href', '/team');
+      expect(within(card).getByRole('link', { name: /Invite your team/ })).toHaveAttribute('href', '/team');
+      expect(within(card).getByRole('link', { name: /Look over the draft/ })).toHaveAttribute('href', '/schedule/build');
+    });
+
+    it('is not shown before setup is finished', async () => {
+      await renderView(Dashboard);
+
+      expect(screen.queryByRole('region', { name: 'Next steps' })).not.toBeInTheDocument();
+    });
+
+    it('goes away on Done and stays away on this device', async () => {
+      const view = await renderView(DashboardAfterSetup);
+
+      fireEvent.click(within(screen.getByRole('region', { name: 'Next steps' })).getByRole('button', { name: 'Done' }));
+      expect(screen.queryByRole('region', { name: 'Next steps' })).not.toBeInTheDocument();
+
+      view.unmount();
+      await renderView(DashboardAfterSetup);
+      expect(screen.queryByRole('region', { name: 'Next steps' })).not.toBeInTheDocument();
+    });
+
+    it('goes away after the first publish', async () => {
+      await renderView(DashboardAfterSetup, {
+        schedules: [{
+          weekLabel: 'May 24 - May 30, 2026',
+          startDate: '2026-05-24',
+          endDate: '2026-05-30',
+          role: 'Manager',
+          status: 'published',
+          requirements: grid(1),
+          assignments: { 1: { ...emptyAssignments(), Monday: ['Open'] } },
+        }],
+      });
+
+      expect(screen.queryByRole('region', { name: 'Next steps' })).not.toBeInTheDocument();
+    });
   });
 });

@@ -292,6 +292,28 @@ describe('shift definitions (0011, 0012)', () => {
     expect(defs).toEqual([{ id: 'sh_custom', name: 'Brunch', start: '09:00', end: '' }]);
   });
 
+  it('gives every location a usual shifts per week of 5, kept between 1 and 7', async () => {
+    const { usual_shifts_per_week: usual } = await one('select usual_shifts_per_week from locations where id = $1', [ids.la2]);
+    expect(usual).toBe(5);
+
+    for (const bad of [0, 8]) {
+      await expect(db.query('update locations set usual_shifts_per_week = $1 where id = $2', [bad, ids.la2])).rejects.toThrow();
+    }
+    await one('update locations set usual_shifts_per_week = 7 where id = $1 returning id', [ids.la2]);
+  });
+
+  it('copies usual shifts per week when the owner creates a location from another, and uses 5 otherwise', async () => {
+    await one('update locations set usual_shifts_per_week = 4 where id = $1 returning id', [ids.la2]);
+
+    const copied = await as(ids.ownerA, "select create_location($1, 'Copy usual', $2) as id", [ids.orgA, ids.la2]);
+    expect(copied.ok, copied.error).toBe(true);
+    expect((await one('select usual_shifts_per_week from locations where id = $1', [copied.rows[0].id])).usual_shifts_per_week).toBe(4);
+
+    const fresh = await as(ids.ownerA, "select create_location($1, 'Fresh usual') as id", [ids.orgA]);
+    expect(fresh.ok, fresh.error).toBe(true);
+    expect((await one('select usual_shifts_per_week from locations where id = $1', [fresh.rows[0].id])).usual_shifts_per_week).toBe(5);
+  });
+
   it('removes the old name-keyed columns', async () => {
     const { rows } = await db.query(
       "select table_name, column_name from information_schema.columns where column_name in ('shift_types', 'shift_times')",

@@ -1,4 +1,5 @@
 @use '../../Assets/Styles.scss' as styles;
+@use '../../Assets/tokens' as t;
 
 @keyframes dashboard-rise-in {
   from {
@@ -221,6 +222,26 @@
 
   &__resume-count {
     font-weight: 700;
+  }
+
+  // After guided setup: a Card of next steps with a Done button in the band.
+  &__next-steps {
+    margin-top: t.space(4);
+  }
+
+  &__next-steps-done {
+    min-height: t.$tap-target;
+    padding: 0 t.space(2);
+    border: none;
+    background: transparent;
+    color: t.color("orange");
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+
+    &:hover {
+      color: t.color("orange-strong");
+    }
   }
 
   // Sits inside &__top, between the hero and the metric cards.

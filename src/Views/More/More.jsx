@@ -22,7 +22,7 @@ export const More = () => {
     <div className="more">
       <Card title="Schedule setup" flush>
         <ListRow label="Settings" detail="Business, hours, shifts and roles" to="/settings" />
-        <ListRow label="Guided setup" detail="Start again from your business type" to="/setup" />
+        <ListRow label="Guided setup" detail="Review your hours, shifts and team step by step" to="/setup?from=more" />
       </Card>
 
       <Card title="Schedules" flush>

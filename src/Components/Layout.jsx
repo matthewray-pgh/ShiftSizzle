@@ -12,7 +12,7 @@ import "./Layout.scss";
 // from More count as More).
 const MANAGER_TABS = [
   { key: "home", label: "Home", to: "/", icon: "fa-house", match: ["/"] },
-  { key: "schedule", label: "Schedule", to: "/schedule/build", icon: "fa-calendar", match: ["/schedule/build", "/setup"] },
+  { key: "schedule", label: "Schedule", to: "/schedule/build", icon: "fa-calendar", match: ["/schedule/build"] },
   { key: "requests", label: "Requests", to: "/requests", icon: "fa-right-left", match: ["/requests"] },
   { key: "team", label: "Team", to: "/team", icon: "fa-user-group", match: ["/team"] },
   { key: "more", label: "More", to: "/more", icon: "fa-ellipsis", match: ["/more", "/settings", "/account", "/schedule"] },
@@ -106,6 +106,16 @@ export const Layout = ({ children }) => {
     jobTitle: linkedEmployee?.title || linkedEmployee?.roles?.[0],
     activeCount,
   });
+
+  // Setup is full-screen: no header, sidebar or tab bar until it's done.
+  // Its own "Save and exit" and the browser's Back button lead back out.
+  if (location.pathname === "/setup") {
+    return (
+      <div className="layout layout--fullscreen">
+        <main className="layout__fullscreen">{children}</main>
+      </div>
+    );
+  }
 
   return (
     <div className={`layout layout--${canManage ? "manager" : "staff"}`}>

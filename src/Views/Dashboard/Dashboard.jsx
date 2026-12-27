@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
-import { ContentPanel } from '../../Components';
-import { computeWeekReviewTotals, DAYS, getCurrentWeekStartDate, getOpenDays, getSchedulerReadiness, getShiftName, getShiftTypes, getTeamRoles, getUnresolvedScheduleItems, getWeekView, useAppState } from '../../state/AppState';
+import { Card, ContentPanel, ListRow } from '../../Components';
+import { computeWeekReviewTotals, DAYS, getCurrentWeekStartDate, getLocationSchedules, getOpenDays, getSchedulerReadiness, getShiftName, getShiftTypes, getTeamRoles, getUnresolvedScheduleItems, getWeekView, useAppState } from '../../state/AppState';
 import { useAuth } from '../../state/AuthState';
+import { dismissNextSteps, isNextStepsDismissed, readSetupProgress } from '../../state/setupProgress';
 
 import './Dashboard.scss';
 
@@ -119,6 +120,34 @@ const MetricTrend = ({ trend }) => {
       <span className="dashboard__metric-trend-dot" aria-hidden="true"></span>
       <span className="dashboard__metric-trend-value">{trend.label}</span>
     </span>
+  );
+};
+
+// Shown after guided setup until the owner taps Done or publishes a week.
+// The dismissal is remembered on this device only (see setupProgress.js).
+const NextStepsCard = ({ orgId, locationId }) => {
+  const [dismissed, setDismissed] = useState(() => isNextStepsDismissed(orgId, locationId));
+
+  if (dismissed) {
+    return null;
+  }
+
+  const handleDone = () => {
+    dismissNextSteps(orgId, locationId);
+    setDismissed(true);
+  };
+
+  return (
+    <Card
+      title="Next steps"
+      flush
+      className="dashboard__next-steps"
+      action={<button type="button" className="dashboard__next-steps-done" onClick={handleDone}>Done</button>}
+    >
+      <ListRow label="Add people" detail="Everyone who works shifts here" to="/team" />
+      <ListRow label="Invite your team" detail="So they can see shifts and ask for time off" to="/team" />
+      <ListRow label="Look over the draft" detail="Nothing is sent until you publish" to="/schedule/build" />
+    </Card>
   );
 };
 
@@ -418,6 +447,11 @@ export const Dashboard = () => {
   const setupSteps = isManager ? readiness.steps : [];
   const setupIncomplete = isManager && !readiness.ready;
   const setupStarted = setupSteps.some((entry) => entry.done);
+  const orgId = membership?.orgId ?? '';
+  const locationId = state.currentLocationId ?? '';
+  const showNextSteps = isManager
+    && readSetupProgress(orgId, locationId).finished
+    && !getLocationSchedules(state).some((entry) => entry.status === 'published');
 
   const buildResumeHref = (week) => {
     const lead = week.items.find((item) => item.openSlots > 0) ?? week.items[0];
@@ -449,6 +483,8 @@ export const Dashboard = () => {
             </p>
           )}
         </div>
+
+        {showNextSteps && <NextStepsCard key={`${orgId}:${locationId}`} orgId={orgId} locationId={locationId} />}
 
         {isManager && setupIncomplete && (
           <div className="dashboard__setup-card">

@@ -1,400 +1,583 @@
-@use '../../Assets/Styles.scss' as styles;
+@use "../../Assets/tokens" as t;
 
-@keyframes setup-step-in {
-  from {
-    opacity: 0;
-    transform: translateX(18px);
-  }
+// Full-screen setup (see Layout: no header or tab bar on /setup). One
+// centred column, with the main button pinned to the bottom of the screen.
 
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes setup-step-in-back {
-  from {
-    opacity: 0;
-    transform: translateX(-18px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
+$bottom-bar-height: 96px;
 
 .setup {
-  max-width: 760px;
+  max-width: 560px;
   margin: 0 auto;
-  padding: 8px 4px 40px;
-  // Keep the per-step slide from nudging a horizontal scrollbar.
-  overflow-x: clip;
+  padding: 0 t.space(5) calc(#{$bottom-bar-height} + #{t.space(6)} + env(safe-area-inset-bottom, 0px));
+  color: t.color("text");
 
-  // Only the per-step panel animates; the header + progress stay put.
-  &__card {
-    animation: setup-step-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  // ---- top: back, "Step N of 4", Save and exit, progress bar ----
+  &__top {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    padding: t.space(3) 0 t.space(2);
+    background: t.color("page");
   }
 
-  &[data-dir='back'] &__card {
-    animation-name: setup-step-in-back;
+  &__top-row {
+    display: grid;
+    grid-template-columns: t.$tap-target 1fr auto;
+    align-items: center;
+    gap: t.space(2);
   }
 
-  &__head {
-    margin-bottom: 1.25rem;
+  &__back,
+  &__back-spacer {
+    width: t.$tap-target;
+    height: t.$tap-target;
+  }
 
-    h1 {
-      margin: 0 0 0.35rem;
-      color: #14213d;
-      font-size: 1.5rem;
+  &__back {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: -10px;
+    border: none;
+    border-radius: t.radius("pill");
+    background: transparent;
+    color: t.color("text");
+    font-size: 1.1rem;
+    cursor: pointer;
+
+    &:hover {
+      background: t.color("track");
     }
+  }
 
-    p {
-      margin: 0 0 1rem;
-      color: styles.$text-secondary;
-      max-width: 52ch;
+  &__step-count {
+    margin: 0;
+    text-align: center;
+    color: t.color("text-muted");
+    font-weight: 600;
+  }
+
+  &__exit {
+    min-height: t.$tap-target;
+    padding: 0 t.space(1);
+    border: none;
+    background: transparent;
+    color: t.color("orange");
+    font: inherit;
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+
+    &:hover {
+      color: t.color("orange-strong");
     }
   }
 
   &__progress {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 1rem;
-    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: t.space(2);
+    margin: t.space(2) 0 0;
     padding: 0;
     list-style: none;
+
+    li {
+      height: 6px;
+      border-radius: t.radius("pill");
+      background: t.color("track");
+
+      &.is-done {
+        background: t.color("orange");
+      }
+    }
   }
 
-  &__progress-step {
-    display: inline-flex;
-    color: styles.$text-secondary;
-    font-size: 0.82rem;
+  &__sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  // ---- body ----
+  &__body {
+    display: grid;
+    gap: t.space(3);
+    padding-top: t.space(4);
+    min-width: 0;
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 1.85rem;
     font-weight: 700;
+    line-height: 1.15;
 
-    &.is-current {
-      color: #c2410c;
-    }
-
-    &.is-done {
-      color: styles.$text;
+    &:focus {
+      outline: none;
     }
   }
 
-  &__progress-button {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.15rem 0.35rem 0.15rem 0.15rem;
-    margin: -0.15rem -0.35rem -0.15rem -0.15rem;
-    border: 0;
-    border-radius: 999px;
-    background: none;
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-    transition: background 140ms ease;
-
-    &:hover:not(:disabled) {
-      background: rgba(15, 23, 42, 0.06);
-    }
-
-    &:disabled {
-      cursor: default;
-    }
-
-    .setup__progress-step.is-locked & {
-      opacity: 0.45;
-    }
+  &__lead {
+    margin: 0 0 t.space(1);
+    color: t.color("text-muted");
+    font-size: 1.05rem;
+    line-height: 1.45;
   }
 
-  &__progress-dot {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.35rem;
-    height: 1.35rem;
-    border-radius: 999px;
-    background: rgba(15, 23, 42, 0.08);
-    font-size: 0.75rem;
-
-    .is-current & {
-      background: linear-gradient(135deg, styles.$primary 0%, styles.$secondary 100%);
-      color: #fff;
-    }
-
-    .is-done & {
-      background: rgba(34, 197, 94, 0.18);
-      color: #166534;
-    }
-  }
-
-  &__card {
+  &__label {
     display: grid;
-    gap: 1rem;
-
-    h2 {
-      margin: 0;
-      color: #14213d;
-      font-size: 1.15rem;
-    }
+    gap: t.space(1);
+    margin-top: t.space(1);
+    font-weight: 700;
+    font-size: 0.95rem;
   }
 
-  // Focused programmatically on step change — no focus ring for that.
-  &__step-heading:focus {
-    outline: none;
-  }
-
-  &__hint {
-    margin: -0.35rem 0 0;
-    color: styles.$text-secondary;
-    font-size: 0.9rem;
-  }
-
-  &__team-bulk {
-    margin: -0.25rem 0 0;
-    font-size: 0.82rem;
-    color: styles.$text-secondary;
-
-    .setup__link {
-      font-size: 0.82rem;
-    }
-  }
-
-  &__ai {
-    display: grid;
-    gap: 0.6rem;
-  }
-
-  &__ai-input {
+  &__input {
     width: 100%;
-    padding: 0.7rem 0.8rem;
-    border: 1px solid rgba(15, 23, 42, 0.16);
-    border-radius: 12px;
-    background: #fff;
-    color: #14213d;
+    min-height: 52px;
+    padding: 0 t.space(4);
+    border: 1px solid t.color("border-strong");
+    border-radius: t.radius("md");
+    background: t.color("card");
+    color: t.color("text");
     font: inherit;
+    font-size: 1rem;
+
+    &:focus {
+      border-color: t.color("orange");
+    }
+  }
+
+  &__textarea {
+    min-height: 96px;
+    padding: t.space(3) t.space(4);
     resize: vertical;
   }
 
-  &__ai-error {
+  &__note,
+  &__muted {
     margin: 0;
-    color: #b91c1c;
-    font-size: 0.85rem;
+    color: t.color("text-muted");
+    line-height: 1.45;
+  }
+
+  &__small {
+    font-size: 0.875rem;
+  }
+
+  &__error {
+    margin: 0;
+    color: t.color("danger");
     font-weight: 600;
   }
 
-  &__templates {
+  &__stack {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 0.75rem;
+    gap: t.space(3);
   }
 
-  &__template {
+  // ---- business types ----
+  &__types {
     display: grid;
-    gap: 0.3rem;
-    padding: 0.9rem 1rem;
-    border: 1px solid rgba(15, 23, 42, 0.12);
-    border-radius: 14px;
-    background: #fff;
+    gap: t.space(2);
+    margin-top: t.space(2);
+  }
+
+  &__type {
+    display: grid;
+    gap: 2px;
+    min-height: 64px;
+    padding: t.space(3) t.space(4);
+    border: 2px solid t.color("border");
+    border-radius: t.radius("lg");
+    background: t.color("card");
+    color: t.color("text");
+    font: inherit;
     text-align: left;
     cursor: pointer;
-    transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
 
     strong {
-      color: #14213d;
-      font-size: 0.98rem;
+      font-size: 1.05rem;
     }
 
     span {
-      color: styles.$text-secondary;
-      font-size: 0.85rem;
+      color: t.color("text-muted");
+      font-size: 0.95rem;
     }
 
-    &.is-active {
-      border-color: styles.$primary;
-      background: rgba(255, 107, 53, 0.06);
-      box-shadow: 0 6px 16px rgba(232, 90, 36, 0.16);
-    }
-
-    &--other {
-      border-style: dashed;
+    &.is-selected {
+      border-color: t.color("orange");
+      background: t.color("orange-tint");
     }
   }
 
-  &__template-meta {
-    font-size: 0.78rem !important;
-    color: styles.$text-secondary;
-  }
-
-  &__field {
+  &__describe {
     display: grid;
-    gap: 0.45rem;
+    gap: t.space(1);
   }
 
-  &__field-label {
-    color: #14213d;
-    font-weight: 700;
-    font-size: 0.9rem;
-  }
-
-  &__optional {
-    color: styles.$text-secondary;
-    font-weight: 400;
-  }
-
-  &__day-chips {
+  // ---- hours ----
+  &__hours-row {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
+    align-items: center;
+    justify-content: space-between;
+    gap: t.space(3);
+    padding: t.space(3) t.space(4);
+    border: 1px solid t.color("border");
+    border-radius: t.radius("lg");
+    background: t.color("card");
   }
 
-  &__day-chip {
-    padding: 0.4rem 0.7rem;
-    border: 1px solid rgba(15, 23, 42, 0.16);
-    border-radius: 999px;
-    background: #fff;
-    color: styles.$text;
-    font: inherit;
-    font-size: 0.82rem;
+  &__hours-days {
+    margin: 0;
+    color: t.color("text-muted");
     font-weight: 600;
+    font-size: 0.95rem;
+  }
+
+  &__hours-time {
+    margin: 2px 0 0;
+    font-weight: 700;
+    font-size: 1.1rem;
+  }
+
+  &__text-button {
+    min-width: t.$tap-target;
+    min-height: t.$tap-target;
+    border: none;
+    background: transparent;
+    color: t.color("orange");
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  &__dashed {
+    min-height: 52px;
+    border: 2px dashed t.color("border-strong");
+    border-radius: t.radius("lg");
+    background: transparent;
+    color: t.color("text");
+    font: inherit;
+    font-weight: 700;
     cursor: pointer;
 
-    &.is-active {
-      border-color: rgba(255, 107, 53, 0.5);
-      background: rgba(255, 107, 53, 0.12);
-      color: #c2410c;
+    &:hover {
+      background: t.color("card");
     }
   }
 
-  &__manual {
-    margin: -0.4rem 0 0;
-    color: styles.$text-secondary;
-    font-size: 0.8rem;
+  &__day-option {
+    display: flex;
+    justify-content: space-between;
+    gap: t.space(3);
+    width: 100%;
+    min-height: 52px;
+    padding: 0 t.space(4);
+    border: none;
+    border-top: 1px solid t.color("border");
+    background: t.color("card");
+    color: t.color("text");
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    align-items: center;
+
+    &:first-child {
+      border-top: none;
+    }
   }
 
-  // Collapsed by default so the coverage grid stays the focus of the step.
-  &__tune {
+  &__time-pair {
     display: grid;
-    gap: 0.5rem;
+    grid-template-columns: 1fr 1fr;
+    gap: t.space(3);
+  }
 
-    summary {
-      color: #1d4ed8;
-      font-weight: 700;
-      font-size: 0.85rem;
-      cursor: pointer;
+  // ---- shifts ----
+  &__shift {
+    display: grid;
+    gap: t.space(2);
+    padding: t.space(3) t.space(4);
+    border: 1px solid t.color("border");
+    border-radius: t.radius("lg");
+    background: t.color("card");
+  }
+
+  &__shift-top,
+  &__shift-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: t.space(2);
+  }
+
+  &__shift-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-weight: 700;
+  }
+
+  &__icon-button {
+    flex: 0 0 auto;
+    width: t.$tap-target;
+    height: t.$tap-target;
+    border: none;
+    border-radius: t.radius("pill");
+    background: transparent;
+    color: t.color("text-muted");
+    font-size: 1.15rem;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: t.color("track");
     }
 
-    &[open] summary {
-      margin-bottom: 0.5rem;
+    &:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
+  }
+
+  &__chip-button {
+    min-height: t.$tap-target;
+    padding: 0 t.space(4);
+    border: 1px solid t.color("border-strong");
+    border-radius: t.radius("md");
+    background: t.color("card");
+    color: t.color("text");
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  &__estimate {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: t.space(2);
+    margin-top: t.space(1);
+
+    p {
+      margin: 0;
+      line-height: 1.4;
     }
   }
 
   &__link {
+    justify-self: start;
+    min-height: t.$tap-target;
     padding: 0;
-    border: 0;
-    background: none;
-    color: #1d4ed8;
+    border: none;
+    background: transparent;
+    color: t.color("orange");
     font: inherit;
     font-weight: 700;
-    font-size: 0.76rem;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-align: left;
     cursor: pointer;
+
+    &:hover {
+      color: t.color("orange-strong");
+    }
   }
 
-  // Build step: flags a missing team or coverage targets instead of just
-  // silently disabling "Build my first week" — pairs the warning with a
-  // one-click way back to the step that fixes it, so there's no dead end
-  // between an empty builder and re-walking the whole wizard.
-  &__warning {
+  &__role-row {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    margin: -0.35rem 0 0;
-    padding: 0.65rem 0.85rem;
-    border-radius: 10px;
-    background: rgba(245, 158, 11, 0.14);
-    color: #92400e;
-    font-size: 0.88rem;
-    line-height: 1.4;
-
-    i {
-      flex-shrink: 0;
-      color: #b45309;
-    }
+    justify-content: space-between;
+    gap: t.space(3);
+    min-height: 52px;
   }
 
-  // The hours, shift types, team roles, and coverage steps render the
-  // shared field components from Views/Settings/SettingsFields.jsx — same
-  // markup Settings itself uses, so there's no separate wizard-only CSS for
-  // those grids anymore.
-
-  &__shift-times-hint {
-    margin: 0.55rem 0 0.6rem;
-    font-size: 0.8rem;
-    color: styles.$text-secondary;
-  }
-
-  &__team-list {
-    display: grid;
-    gap: 0.4rem;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-
-    li {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 0.75rem;
-      padding: 0.55rem 0.75rem;
-      border: 1px solid rgba(15, 23, 42, 0.1);
-      border-radius: 10px;
-      background: rgba(248, 250, 252, 0.8);
-
-      strong { color: #14213d; }
-      span { color: styles.$text-secondary; font-size: 0.82rem; }
-    }
-  }
-
-  &__team-form {
-    display: grid;
-    gap: 0.75rem;
-  }
-
-  &__summary {
-    display: grid;
-    gap: 0.35rem;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-
-    li {
-      color: styles.$text;
-      font-size: 0.95rem;
-    }
-
-    strong {
-      color: #c2410c;
-      font-size: 1.05rem;
-    }
-  }
-
-  &__actions {
+  // ---- team ----
+  &__chips {
     display: flex;
-    justify-content: flex-end;
-    gap: 0.6rem;
-    margin-top: 0.25rem;
+    flex-wrap: wrap;
+    gap: t.space(2);
+  }
 
-    &--stack {
-      flex-direction: column-reverse;
-      align-items: stretch;
+  &__limit-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: t.space(3);
+    margin-top: t.space(1);
+  }
+
+  &__add {
+    min-height: 52px;
+    border: none;
+    border-radius: t.radius("md");
+    background: t.color("navy");
+    color: t.color("text-on-dark");
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+
+    &:disabled {
+      background: t.color("track");
+      color: t.color("text-subtle");
+      cursor: default;
     }
   }
 
-  @media (max-width: 640px) {
-    &__actions {
-      flex-direction: column-reverse;
-      align-items: stretch;
+  &__person {
+    display: grid;
+    gap: 2px;
+    width: 100%;
+    min-height: 56px;
+    padding: t.space(3) t.space(4);
+    border: none;
+    border-top: 1px solid t.color("border");
+    background: t.color("card");
+    color: t.color("text");
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:first-child {
+      border-top: none;
     }
+
+    &:hover {
+      background: t.color("page");
+    }
+  }
+
+  &__person-name {
+    font-weight: 700;
+  }
+
+  &__empty {
+    margin: 0;
+    padding: t.space(4);
+    color: t.color("text-muted");
+  }
+
+  &__capacity {
+    margin: 0;
+    font-weight: 600;
+    line-height: 1.45;
+  }
+
+  // ---- draft ready ----
+  &__card-title {
+    margin: 0 0 t.space(3);
+    color: t.color("text-muted");
+    font-weight: 600;
+  }
+
+  &__bars {
+    display: grid;
+    gap: t.space(3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    li {
+      display: grid;
+      grid-template-columns: 44px 1fr 52px;
+      align-items: center;
+      gap: t.space(3);
+    }
+  }
+
+  &__bar-day {
+    font-weight: 700;
+  }
+
+  &__bar-track {
+    height: 12px;
+    border-radius: t.radius("pill");
+    background: t.color("track");
+    overflow: hidden;
+  }
+
+  &__bar-fill {
+    display: block;
+    height: 100%;
+    border-radius: t.radius("pill");
+    background: t.color("orange");
+  }
+
+  &__bar-count {
+    color: t.color("text-muted");
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  // ---- bottom bar ----
+  &__bottom {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 10;
+    display: grid;
+    gap: t.space(3);
+    justify-items: center;
+    padding: t.space(4) t.space(5) calc(#{t.space(4)} + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid t.color("border");
+    background: t.color("page");
+
+    > * {
+      width: 100%;
+      max-width: 520px;
+    }
+  }
+
+  &__primary {
+    width: 100%;
+    min-height: 52px;
+    font-size: 1.05rem;
+  }
+
+  &__half {
+    flex: 1 1 0;
+    min-height: 48px;
+  }
+}
+
+// A − n + control (Stepper.jsx).
+.setup-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: t.space(2);
+
+  &__button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: t.$tap-target;
+    height: t.$tap-target;
+    border: 1px solid t.color("border-strong");
+    border-radius: t.radius("md");
+    background: t.color("card");
+    color: t.color("text");
+    cursor: pointer;
+
+    &:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+  }
+
+  &__value {
+    min-width: 2ch;
+    text-align: center;
+    font-size: 1.35rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  &--sm &__value {
+    font-size: 1.05rem;
   }
 }

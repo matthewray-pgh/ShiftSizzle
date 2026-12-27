@@ -12,15 +12,18 @@ import { buildShiftDefs, DAYS } from "./AppState";
 
 const WEEKEND = new Set(["Saturday", "Sunday"]);
 
+// Numbers start lean: a first draft a small business could believe, a few
+// dozen shifts a week (see setupTemplates.test.js for each total). Shift
+// names are only suggestions; the owner renames them in setup.
 const TEMPLATE_DEFS = {
   "full-service-restaurant": {
     label: "Full-service restaurant",
-    description: "Table service with lunch and dinner, front and back of house.",
-    shiftTypes: ["Open", "Mid", "Close"],
+    description: "Lunch and dinner, table service",
+    shiftTypes: ["Opening", "Midday", "Closing"],
     shiftTimes: {
-      Open: { startTime: "10:00", endTime: "16:00" },
-      Mid: { startTime: "12:00", endTime: "20:00" },
-      Close: { startTime: "16:00", endTime: "23:00" },
+      Opening: { startTime: "10:00", endTime: "" },
+      Midday: { startTime: "12:00", endTime: "" },
+      Closing: { startTime: "16:00", endTime: "" },
     },
     teamRoles: ["Manager", "Server", "Host", "Bartender", "Cook"],
     hours: {
@@ -29,21 +32,18 @@ const TEMPLATE_DEFS = {
       closedDays: [],
     },
     coverage: {
-      Manager: { Open: 1, Mid: 1, Close: 1 },
-      Server: { Open: 2, Mid: 3, Close: 2 },
-      Host: { Open: 1, Mid: 1, Close: 1 },
-      Bartender: { Open: 1, Mid: 1, Close: 1 },
-      Cook: { Open: 2, Mid: 2, Close: 2 },
+      Server: { Opening: 1, Midday: 1, Closing: 1 },
+      Cook: { Opening: 1, Closing: 1 },
     },
   },
   "cafe": {
-    label: "Cafe / coffee shop",
-    description: "Early open, counter service, winds down mid-afternoon.",
-    shiftTypes: ["Open", "Mid", "Close"],
+    label: "Cafe or coffee shop",
+    description: "Early open, counter service",
+    shiftTypes: ["Opening", "Midday", "Closing"],
     shiftTimes: {
-      Open: { startTime: "06:00", endTime: "11:00" },
-      Mid: { startTime: "10:00", endTime: "15:00" },
-      Close: { startTime: "14:00", endTime: "18:00" },
+      Opening: { startTime: "06:00", endTime: "" },
+      Midday: { startTime: "10:00", endTime: "" },
+      Closing: { startTime: "14:00", endTime: "" },
     },
     teamRoles: ["Shift Lead", "Barista", "Cook"],
     hours: {
@@ -52,18 +52,17 @@ const TEMPLATE_DEFS = {
       closedDays: [],
     },
     coverage: {
-      "Shift Lead": { Open: 1, Mid: 1, Close: 1 },
-      Barista: { Open: 2, Mid: 2, Close: 1 },
-      Cook: { Open: 1, Mid: 1, Close: 1 },
+      "Shift Lead": { Opening: 1 },
+      Barista: { Opening: 1, Midday: 1, Closing: 1 },
     },
   },
   "bar": {
-    label: "Bar / pub",
-    description: "Opens in the afternoon and closes late — an opening and a closing shift.",
-    shiftTypes: ["Open", "Close"],
+    label: "Bar or pub",
+    description: "Afternoons to late night, closed Mondays",
+    shiftTypes: ["Opening", "Closing"],
     shiftTimes: {
-      Open: { startTime: "15:00", endTime: "21:00" },
-      Close: { startTime: "20:00", endTime: "02:00" },
+      Opening: { startTime: "15:00", endTime: "" },
+      Closing: { startTime: "20:00", endTime: "" },
     },
     teamRoles: ["Manager", "Bartender", "Server", "Security"],
     hours: {
@@ -72,20 +71,19 @@ const TEMPLATE_DEFS = {
       closedDays: ["Monday"],
     },
     coverage: {
-      Manager: { Open: 1, Close: 1 },
-      Bartender: { Open: 2, Close: 3 },
-      Server: { Open: 1, Close: 2 },
-      Security: { Open: 0, Close: 1 },
+      Bartender: { Opening: 1, Closing: 2 },
+      Server: { Opening: 1 },
+      Security: { Closing: 1 },
     },
   },
   "quick-service": {
-    label: "Quick-service / counter",
-    description: "Fast counter service with a lunch rush, one continuous day.",
-    shiftTypes: ["Open", "Mid", "Close"],
+    label: "Quick-service or counter",
+    description: "Fast counter service with a lunch rush",
+    shiftTypes: ["Opening", "Midday", "Closing"],
     shiftTimes: {
-      Open: { startTime: "07:00", endTime: "12:00" },
-      Mid: { startTime: "11:00", endTime: "16:00" },
-      Close: { startTime: "15:00", endTime: "21:00" },
+      Opening: { startTime: "07:00", endTime: "" },
+      Midday: { startTime: "11:00", endTime: "" },
+      Closing: { startTime: "15:00", endTime: "" },
     },
     teamRoles: ["Shift Lead", "Cashier", "Cook"],
     hours: {
@@ -94,19 +92,18 @@ const TEMPLATE_DEFS = {
       closedDays: [],
     },
     coverage: {
-      "Shift Lead": { Open: 1, Mid: 1, Close: 1 },
-      Cashier: { Open: 1, Mid: 2, Close: 1 },
-      Cook: { Open: 2, Mid: 3, Close: 2 },
+      Cashier: { Opening: 1, Midday: 1, Closing: 1 },
+      Cook: { Opening: 1, Closing: 1 },
     },
   },
   "pizza-delivery": {
-    label: "Pizza / delivery",
-    description: "Phone and online orders with a dinner rush and a driver crew.",
-    shiftTypes: ["Lunch", "Dinner", "Close"],
+    label: "Pizza or delivery",
+    description: "Phone and online orders, dinner rush, drivers",
+    shiftTypes: ["Lunch", "Dinner", "Late"],
     shiftTimes: {
-      Lunch: { startTime: "10:30", endTime: "16:00" },
-      Dinner: { startTime: "15:00", endTime: "21:00" },
-      Close: { startTime: "20:00", endTime: "00:00" },
+      Lunch: { startTime: "10:30", endTime: "" },
+      Dinner: { startTime: "16:00", endTime: "" },
+      Late: { startTime: "20:00", endTime: "" },
     },
     teamRoles: ["Manager", "Cook", "Driver", "Cashier"],
     hours: {
@@ -115,19 +112,18 @@ const TEMPLATE_DEFS = {
       closedDays: [],
     },
     coverage: {
-      Manager: { Lunch: 1, Dinner: 1, Close: 1 },
-      Cook: { Lunch: 1, Dinner: 3, Close: 2 },
-      Driver: { Lunch: 1, Dinner: 4, Close: 2 },
-      Cashier: { Lunch: 1, Dinner: 2, Close: 1 },
+      Cook: { Lunch: 1, Dinner: 1 },
+      Driver: { Dinner: 1, Late: 1 },
+      Cashier: { Dinner: 1 },
     },
   },
   "retail": {
     label: "Retail store",
-    description: "One open shift and one close shift, open every day.",
-    shiftTypes: ["Open", "Close"],
+    description: "An opening and a closing shift, every day",
+    shiftTypes: ["Opening", "Closing"],
     shiftTimes: {
-      Open: { startTime: "09:00", endTime: "14:00" },
-      Close: { startTime: "14:00", endTime: "19:00" },
+      Opening: { startTime: "09:00", endTime: "" },
+      Closing: { startTime: "14:00", endTime: "" },
     },
     teamRoles: ["Manager", "Sales Associate", "Stock"],
     hours: {
@@ -136,9 +132,8 @@ const TEMPLATE_DEFS = {
       closedDays: [],
     },
     coverage: {
-      Manager: { Open: 1, Close: 1 },
-      "Sales Associate": { Open: 2, Close: 2 },
-      Stock: { Open: 1, Close: 1 },
+      Manager: { Opening: 1 },
+      "Sales Associate": { Opening: 1, Closing: 1 },
     },
   },
 };
@@ -222,7 +217,7 @@ export const coverageByShiftId = (coverage = {}, shiftDefs = []) => {
 // template never silently moves an established week boundary. Pass
 // `weekStartsOn` in `overrides` to honor an explicit choice (e.g. from the
 // setup wizard).
-export const settingsFromTemplate = (templateId, { currentSettings = {}, weekStartsOn } = {}) => {
+export const settingsFromTemplate = (templateId, { currentSettings = {}, weekStartsOn, orgShiftDefs = [] } = {}) => {
   const def = TEMPLATE_DEFS[templateId];
 
   if (!def) {
@@ -230,8 +225,8 @@ export const settingsFromTemplate = (templateId, { currentSettings = {}, weekSta
   }
 
   const operatingHours = buildTemplateOperatingHours(def.hours);
-  // Templates are written with shift names; settings use ids. A shift the
-  // business already has under the same name keeps its id.
+  // Templates are written with shift names; settings use ids (see
+  // buildShiftDefs for how each one is picked).
   const shiftDefs = buildShiftDefs(
     def.shiftTypes.map((name) => ({
       name,
@@ -239,6 +234,7 @@ export const settingsFromTemplate = (templateId, { currentSettings = {}, weekSta
       end: def.shiftTimes?.[name]?.endTime ?? "",
     })),
     currentSettings.shiftDefs,
+    orgShiftDefs,
   );
 
   return {
@@ -249,3 +245,57 @@ export const settingsFromTemplate = (templateId, { currentSettings = {}, weekSta
     weekStartsOn: weekStartsOn || currentSettings.weekStartsOn || "Monday",
   };
 };
+
+// ---- People needed per shift (the setup wizard's Shifts step) ----
+//
+// The wizard shows one number per shift: the total across roles, the same
+// on every open day. `counts` is { [role]: n } for one shift; `roles` is the
+// location's role order (the template's order once a template is applied).
+
+export const totalPeople = (counts = {}) =>
+  Object.values(counts).reduce((sum, count) => sum + Math.max(0, Number(count) || 0), 0);
+
+// The role with the most people on the shift; on a tie, the first in
+// `roles`. With nobody on the shift yet, the first role.
+export const mainRoleForShift = (counts = {}, roles = []) =>
+  roles.reduce((best, role) => (best === null || (Number(counts[role]) || 0) > (Number(counts[best]) || 0) ? role : best), null);
+
+// "Server 1 · Cook 1", in `roles` order, leaving out roles with nobody.
+export const describeBreakdown = (counts = {}, roles = []) =>
+  roles.filter((role) => Number(counts[role]) > 0).map((role) => `${role} ${counts[role]}`).join(" · ");
+
+// One more person: on the main role.
+export const addPerson = (counts = {}, roles = []) => {
+  const role = mainRoleForShift(counts, roles);
+
+  return role ? { ...counts, [role]: (Number(counts[role]) || 0) + 1 } : { ...counts };
+};
+
+// One fewer person: from the last role in `roles` that has anyone, so
+// lowering the total walks back through the roles in reverse order.
+export const removePerson = (counts = {}, roles = []) => {
+  const role = [...roles].reverse().find((entry) => Number(counts[entry]) > 0);
+
+  return role ? { ...counts, [role]: Number(counts[role]) - 1 } : { ...counts };
+};
+
+// Shifts a week for a role-coverage grid: every role, open day and shift.
+export const weeklyShiftCount = (roleCoverage = {}, operatingHours = {}, shiftIds = null) =>
+  Object.values(roleCoverage).reduce((total, byDay) => total + DAYS.reduce((dayTotal, day) => {
+    if (!operatingHours?.[day]?.isOpen) {
+      return dayTotal;
+    }
+
+    return dayTotal + Object.entries(byDay?.[day] ?? {})
+      .filter(([shiftId]) => !shiftIds || shiftIds.includes(shiftId))
+      .reduce((sum, [, count]) => sum + Math.max(0, Number(count) || 0), 0);
+  }, 0), 0);
+
+// About how many people that many shifts needs at `usual` shifts each.
+export const estimatePeopleNeeded = (weeklyShifts, usual) =>
+  weeklyShifts > 0 ? Math.ceil(weeklyShifts / Math.max(1, Number(usual) || 1)) : 0;
+
+// What the people added so far could cover between them: the sum of their
+// weekly limits (a limit of 0 means "not scheduled yet" and adds nothing).
+export const teamCapacity = (people = []) =>
+  people.reduce((sum, person) => sum + Math.max(0, Math.round(Number(person.shiftsPerWeek) || 0)), 0);
