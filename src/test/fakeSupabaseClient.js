@@ -293,6 +293,7 @@ export const seedFakeSupabase = (client, { userId = 'test-user', orgId = 'test-o
     week_starts_on: settings.weekStartsOn ?? '',
     operating_hours: settings.operatingHours ?? {},
     role_coverage: settings.roleCoverage ?? {},
+    usual_shifts_per_week: settings.usualShiftsPerWeek ?? 5,
     is_archived: false,
     created_at: now,
     updated_at: now,
