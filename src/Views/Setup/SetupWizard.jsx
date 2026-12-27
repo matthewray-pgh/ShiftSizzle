@@ -13,6 +13,7 @@ import {
   getShiftDefs,
   getTeamRoles,
   getUsualShiftsPerWeek,
+  getWeekDays,
   normalizeShiftDefs,
   DEFAULT_SHIFT_DEFS,
   useAppState,
@@ -85,11 +86,11 @@ const describeDays = (days) => {
   return `${days[0]} to ${days[days.length - 1]}`;
 };
 
-// Monday-first runs of days with the same hours. A day in `separate` always
-// gets its own row.
-const groupHours = (operatingHours = {}, separate = new Set()) => {
+// Runs of days with the same hours, in week order. A day in `separate`
+// always gets its own row.
+const groupHours = (operatingHours = {}, separate = new Set(), weekStartsOn = 'Monday') => {
   const groups = [];
-  MONDAY_FIRST.forEach((day) => {
+  getWeekDays(weekStartsOn).forEach((day) => {
     const entry = operatingHours[day] ?? { isOpen: false, openTime: '', closeTime: '' };
     const last = groups[groups.length - 1];
     const canJoin = last
@@ -105,11 +106,6 @@ const groupHours = (operatingHours = {}, separate = new Set()) => {
   return groups;
 };
 
-// The days of the loaded week, in week order.
-const weekOrder = (weekStartsOn) => {
-  const start = Math.max(0, DAYS.indexOf(weekStartsOn));
-  return [...DAYS.slice(start), ...DAYS.slice(0, start)];
-};
 
 // True once a location has anything set up beyond the brand-new defaults.
 const hasExistingSetup = (settings) => {
@@ -456,7 +452,7 @@ const HoursStep = ({ settings, dispatch, headingRef, registerSave, goTo, selectC
   const [editing, setEditing] = useState(null); // { days, entry }
   const [choosingDay, setChoosingDay] = useState(false);
 
-  const groups = groupHours(hours, separate);
+  const groups = groupHours(hours, separate, weekStartsOn);
   const openCount = DAYS.filter((day) => hours[day]?.isOpen).length;
   const template = getSetupTemplate(appliedTemplateId);
 
@@ -537,7 +533,7 @@ const HoursStep = ({ settings, dispatch, headingRef, registerSave, goTo, selectC
 
       <BottomSheet open={choosingDay} onClose={() => setChoosingDay(false)} title="Set a day separately" subtitle="Pick the day with different hours.">
         <Card flush>
-          {MONDAY_FIRST.map((day) => (
+          {getWeekDays(weekStartsOn).map((day) => (
             <button
               key={day}
               type="button"
@@ -1019,7 +1015,7 @@ const PersonSheet = ({ person, canRemove, onClose, onSave, onRemove }) => {
 // ---- Your first draft is ready ----
 
 const DraftReady = ({ state, settings, headingRef, onAddPeople, onFinish }) => {
-  const days = weekOrder(settings.weekStartsOn);
+  const days = getWeekDays(settings.weekStartsOn);
   const fill = getWeekFill(state.schedule, settings.operatingHours, days);
   const people = getLocationEmployees(state).filter((employee) => employee.status !== 'archived');
   const spots = fill.required - fill.filled;

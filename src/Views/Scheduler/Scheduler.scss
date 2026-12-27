@@ -1,4 +1,5 @@
 @use '../../Assets/Styles.scss' as styles;
+@use '../../Assets/tokens' as t;
 
 .scheduler {
   // ===== redesigned shell =====
@@ -1323,6 +1324,24 @@
     flex: 0 0 auto;
     font-size: 0.78rem;
     color: styles.$text-secondary;
+  }
+
+  // Allowed but over the person's weekly limit: the warning replaces the count.
+  &__candidate.is-over-limit &__candidate-meta {
+    color: t.color("orange-strong");
+    font-weight: 700;
+  }
+
+  &__candidate-tag {
+    display: inline-block;
+    margin-left: t.space(2);
+    padding: 0 t.space(2);
+    border-radius: t.radius("pill");
+    background: t.color("orange-tint");
+    color: t.color("orange-strong");
+    font-size: 0.72rem;
+    font-weight: 700;
+    vertical-align: middle;
   }
 
   &__role-section-subheading {

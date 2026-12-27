@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { Card, ContentPanel, ListRow } from '../../Components';
-import { computeWeekReviewTotals, DAYS, getCurrentWeekStartDate, getLocationSchedules, getOpenDays, getSchedulerReadiness, getShiftName, getShiftTypes, getTeamRoles, getUnresolvedScheduleItems, getWeekView, useAppState } from '../../state/AppState';
+import { DAYS, getCurrentWeekStartDate, getLocationSchedules, getOpenDays, getPeopleOverLimit, getSchedulerReadiness, getShiftName, getShiftTypes, getUnresolvedScheduleItems, getWeekDays, getWeekTotals, getWeekView, useAppState } from '../../state/AppState';
 import { useAuth } from '../../state/AuthState';
 import { dismissNextSteps, isNextStepsDismissed, readSetupProgress } from '../../state/setupProgress';
 
@@ -27,8 +27,8 @@ const formatTime = (timeValue) => {
   return `${normalizedHours}:${`${minutes}`.padStart(2, '0')} ${period}`;
 };
 
-const buildOperatingHoursSummary = (operatingHours = {}) =>
-  DAYS.map((day) => {
+const buildOperatingHoursSummary = (operatingHours = {}, weekStartsOn = '') =>
+  getWeekDays(weekStartsOn).map((day) => {
     const hours = operatingHours[day] ?? { isOpen: false, openTime: '', closeTime: '' };
     const label = hours.isOpen
       ? `${formatTime(hours.openTime)} - ${formatTime(hours.closeTime)}`
@@ -36,42 +36,6 @@ const buildOperatingHoursSummary = (operatingHours = {}) =>
 
     return { dayRange: day.slice(0, 3), label };
   });
-
-// Total assigned shift slots for a week, across every role — a shift only
-// ever lives in one role's bucket so summing per-role is additive.
-const countAssignedForWeek = (weekSchedule, teamRoles, activeEmployees) =>
-  teamRoles.reduce((roleTotal, role) => {
-    const bucket = weekSchedule.assignments?.[role] ?? {};
-
-    return roleTotal + activeEmployees.reduce(
-      (total, employee) =>
-        total + DAYS.reduce((dayTotal, day) => dayTotal + (bucket[employee.id]?.[day] ?? []).length, 0),
-      0
-    );
-  }, 0);
-
-// Unfilled required slots for a week, across every role.
-const countOpenForWeek = (weekSchedule, teamRoles, activeEmployees, shiftTypes) =>
-  teamRoles.reduce((roleTotal, role) => {
-    const requirements = weekSchedule.roleRequirements?.[role] ?? {};
-    const bucket = weekSchedule.assignments?.[role] ?? {};
-    const roleEmployees = activeEmployees.filter((employee) => employee.roles.includes(role));
-
-    return roleTotal + DAYS.reduce(
-      (dayTotal, day) =>
-        dayTotal +
-        shiftTypes.reduce((shiftTotal, shift) => {
-          const required = requirements[day]?.[shift] ?? 0;
-          const assigned = roleEmployees.reduce(
-            (count, employee) => count + ((bucket[employee.id]?.[day] ?? []).includes(shift) ? 1 : 0),
-            0
-          );
-
-          return shiftTotal + Math.max(required - assigned, 0);
-        }, 0),
-      0
-    );
-  }, 0);
 
 // The week immediately before `weekStartDate` (an ISO yyyy-mm-dd string),
 // used to diff this week's metrics against last week's.
@@ -162,10 +126,9 @@ export const Dashboard = () => {
     return () => document.body.classList.remove('dashboard-view');
   }, []);
   const shiftTypes = getShiftTypes(settings);
-  const teamRoles = getTeamRoles(settings, employees);
   const operatingHoursSummary = useMemo(
-    () => buildOperatingHoursSummary(settings.operatingHours),
-    [settings.operatingHours]
+    () => buildOperatingHoursSummary(settings.operatingHours, settings.weekStartsOn),
+    [settings.operatingHours, settings.weekStartsOn]
   );
 
   const todayLabel = useMemo(
@@ -222,51 +185,30 @@ export const Dashboard = () => {
     }));
   }, [me, openDays, schedule.assignments]);
 
-  // Both metrics aggregate across every role for the active week — scoping
-  // one to a single role while leaving the other role-agnostic is what let
-  // this drift out of sync after switching roles (backlog #1). Since
-  // assignments are role-scoped, summing per-role buckets is genuinely
-  // additive (a shift only ever lives in one role's bucket, so this can't
-  // double-count someone working multiple roles).
-  const assignedShiftCount = useMemo(
-    () => countAssignedForWeek(schedule, teamRoles, activeEmployees),
-    [schedule, teamRoles, activeEmployees]
+  // One set of numbers for the week, shared with the builder and History
+  // (see getWeekTotals): shifts needed, filled (never above what's needed)
+  // and spots left.
+  const weekTotals = useMemo(() => getWeekTotals(state, currentWeekStartDate), [state, currentWeekStartDate]);
+  const previousWeekStartDate = getPreviousWeekStartDate(currentWeekStartDate);
+  const previousTotals = useMemo(
+    () => (previousWeekStartDate ? getWeekTotals(state, previousWeekStartDate) : null),
+    [state, previousWeekStartDate]
   );
-
-  const openShiftCount = useMemo(
-    () => countOpenForWeek(schedule, teamRoles, activeEmployees, shiftTypes),
-    [schedule, teamRoles, activeEmployees, shiftTypes]
+  const previousSchedule = useMemo(
+    () => (previousWeekStartDate ? getWeekView(state, previousWeekStartDate) : null),
+    [state, previousWeekStartDate]
   );
+  const assignedShiftCount = weekTotals.filled;
+  const openShiftCount = weekTotals.spots;
+  const previousAssignedCount = previousTotals ? previousTotals.filled : null;
+  const previousOpenCount = previousTotals ? previousTotals.spots : null;
 
-  // The same week's schedule from seven days earlier, read straight from
-  // saved history — lets each summary card show a real "vs last week"
-  // delta instead of a fabricated trend.
-  const previousSchedule = useMemo(() => {
-    const previousWeekStartDate = getPreviousWeekStartDate(currentWeekStartDate);
-
-    return previousWeekStartDate ? getWeekView(state, previousWeekStartDate) : null;
-  }, [state, currentWeekStartDate]);
-
-  const previousAssignedCount = useMemo(
-    () => (previousSchedule ? countAssignedForWeek(previousSchedule, teamRoles, activeEmployees) : null),
-    [previousSchedule, teamRoles, activeEmployees]
-  );
-
-  const previousOpenCount = useMemo(
-    () => (previousSchedule ? countOpenForWeek(previousSchedule, teamRoles, activeEmployees, shiftTypes) : null),
-    [previousSchedule, teamRoles, activeEmployees, shiftTypes]
-  );
-
-  const reviewTotals = useMemo(
-    () => computeWeekReviewTotals({ ...state, schedule }, teamRoles),
-    [state, schedule, teamRoles]
-  );
-
-  const coveragePercent = reviewTotals.totalRequired > 0
-    ? Math.round(((reviewTotals.totalRequired - reviewTotals.totalOpen) / reviewTotals.totalRequired) * 100)
+  const coveragePercent = weekTotals.needed > 0
+    ? Math.round((weekTotals.filled / weekTotals.needed) * 100)
     : null;
 
-  const needsReviewCount = reviewTotals.gapCount + reviewTotals.capAlertCount;
+  const overLimitCount = getPeopleOverLimit(state, schedule).length;
+  const needsReviewCount = weekTotals.gaps + overLimitCount;
 
   // My own assigned shifts for a given week, across every role I hold.
   const countMyShifts = (weekSchedule) => {
@@ -350,7 +292,7 @@ export const Dashboard = () => {
     {
       key: 'assigned',
       icon: 'fa-calendar-check',
-      label: 'Shifts scheduled',
+      label: 'Shifts filled',
       value: assignedShiftCount,
       tone: 'brand',
       trend: previousAssignedCount === null
@@ -368,7 +310,7 @@ export const Dashboard = () => {
         : {
           kind: 'status',
           tone: 'warning',
-          label: reviewTotals.capAlertCount > 0 ? `${reviewTotals.capAlertCount} over cap` : 'Coverage gaps',
+          label: overLimitCount > 0 ? `${overLimitCount} over their limit` : 'Shifts with spots',
         },
     },
   ];
@@ -396,12 +338,12 @@ export const Dashboard = () => {
     {
       key: 'pickup',
       icon: 'fa-hand',
-      label: 'Open to pick up',
+      label: 'Spots to pick up',
       value: openShiftCount,
       tone: openShiftCount > 0 ? 'positive' : 'neutral',
       trend: openShiftCount > 0
         ? { kind: 'status', tone: 'positive', label: 'Ask your manager' }
-        : { kind: 'status', tone: 'neutral', label: 'None open' },
+        : { kind: 'status', tone: 'neutral', label: 'None right now' },
     },
     {
       key: 'status',
@@ -538,7 +480,7 @@ export const Dashboard = () => {
                   <span>
                     {week.items
                       .map((item) => (item.openSlots > 0
-                        ? `${item.role} · ${item.openSlots} open`
+                        ? `${item.role} · ${item.openSlots} ${item.openSlots === 1 ? 'spot' : 'spots'}`
                         : `${item.role} · not published`))
                       .join('  •  ')}
                   </span>

@@ -364,7 +364,7 @@ describe('Scheduler view', () => {
     expect(screen.queryByRole('tab', { name: /^Monday/ })).not.toBeInTheDocument();
   });
 
-  it('candidate panel disables an employee already at the weekly shift cap', async () => {
+  it('candidate panel warns, but still allows, a pick over the weekly shift limit', async () => {
     await renderScheduler({
       settings: { shiftTypes: ['Open'], weekStartsOn: 'Sunday', operatingHours: twoDayOperatingHours },
       employees: [{ id: '1', name: 'Jen Ray', roles: ['Manager'], shiftsPerWeek: 1, status: 'active', availability: availableEveryDay }],
@@ -392,8 +392,11 @@ describe('Scheduler view', () => {
     openAddPanel(tuesdayCard);
     const jenCandidate = within(tuesdayCard).getByRole('button', { name: /Jen Ray/ });
 
-    expect(jenCandidate).toBeDisabled();
-    expect(jenCandidate).toHaveTextContent('At weekly shift limit');
+    expect(jenCandidate).toBeEnabled();
+    expect(jenCandidate).toHaveTextContent('Jen would be on 2 of 1 shifts this week');
+
+    fireEvent.click(jenCandidate);
+    expect(within(getShiftCard('Manager')).getByText('1/1')).toBeInTheDocument();
   });
 
   it('keeps assignments made under one role when the role filter switches away and back', async () => {
@@ -452,7 +455,7 @@ describe('Scheduler view', () => {
 
     selectWeek('2026-05-24');
 
-    expect(screen.getByText(/0 of 3 shifts filled — 3 open/)).toBeInTheDocument();
+    expect(screen.getByText(/0 of 3 shifts filled · 3 spots left/)).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^All roles/ })).toHaveTextContent('3');
   });
 

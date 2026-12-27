@@ -321,3 +321,59 @@ describe('shift definitions (0011, 0012)', () => {
     expect(rows).toEqual([]);
   });
 });
+
+describe('other_location_shift_counts', () => {
+  const WEEK = ['2026-03-02', '2026-03-08']; // Monday to Sunday at the first location
+
+  beforeAll(async () => {
+    // An earlier test lets manager A into the second location; take that
+    // back so they really can't read it.
+    await db.query('delete from membership_locations where membership_id = $1 and location_id = $2', [ids.mManagerA, ids.la2]);
+
+    // The second location runs Sunday-to-Saturday weeks. Its week of
+    // 1 March has Ada on Sunday 1 March (before the first location's week),
+    // Monday 2 March and Saturday 7 March, and Lee on a Tuesday, as a draft.
+    await one(
+      "insert into schedule_records (org_id, location_id, start_date, end_date, role, status, assignments) values ($1, $2, '2026-03-01', '2026-03-07', 'Barista', 'draft', $3) returning id",
+      [ids.orgA, ids.la2, { [ids.empA]: { Sunday: ['sh_open'], Monday: ['sh_open'], Saturday: ['sh_close'] }, [ids.empA2]: { Tuesday: ['sh_mid'] }, 'not-a-person': { Monday: ['sh_open'] } }],
+    );
+    // A published week at the first location itself, which must not count.
+    await one(
+      "insert into schedule_records (org_id, location_id, start_date, end_date, role, status, assignments) values ($1, $2, '2026-03-02', '2026-03-08', 'Barista', 'published', $3) returning id",
+      [ids.orgA, ids.la1, { [ids.empA]: { Monday: ['sh_mid'], Tuesday: ['sh_mid'] } }],
+    );
+  });
+
+  const counts = async (uid, locationId = ids.la1, [start, end] = WEEK) => {
+    const result = await as(uid, 'select employee_id, shift_count from other_location_shift_counts($1, $2, $3) order by shift_count desc', [locationId, start, end]);
+    return result.ok ? Object.fromEntries(result.rows.map((row) => [row.employee_id, row.shift_count])) : result;
+  };
+
+  it('counts shifts at the other locations by their real dates, drafts included', async () => {
+    expect(await counts(ids.ownerA)).toEqual({ [ids.empA]: 2, [ids.empA2]: 1 });
+  });
+
+  it('gives a manager the counts for a location they cannot read', async () => {
+    expect((await as(ids.managerA, 'select id from schedule_records where location_id = $1', [ids.la2])).rows).toEqual([]);
+    expect(await counts(ids.managerA)).toEqual({ [ids.empA]: 2, [ids.empA2]: 1 });
+  });
+
+  it('returns only employee ids and counts', async () => {
+    const result = await as(ids.ownerA, 'select * from other_location_shift_counts($1, $2, $3)', [ids.la1, ...WEEK]);
+    expect(Object.keys(result.rows[0]).sort()).toEqual(['employee_id', 'shift_count']);
+  });
+
+  it('refuses staff, anonymous callers, other businesses and people with no workspace', async () => {
+    for (const uid of [ids.staffA, null, ids.stranger, ids.exManagerA]) {
+      expect((await counts(uid)).ok).toBe(false);
+    }
+    expect((await counts(ids.ownerB)).ok).toBe(false); // location A1 isn't theirs
+    expect(await counts(ids.ownerB, ids.lb)).toEqual({});
+  });
+
+  it('leaves out archived locations', async () => {
+    await one('update locations set is_archived = true where id = $1 returning id', [ids.la2]);
+    expect(await counts(ids.ownerA)).toEqual({});
+    await one('update locations set is_archived = false where id = $1 returning id', [ids.la2]);
+  });
+});

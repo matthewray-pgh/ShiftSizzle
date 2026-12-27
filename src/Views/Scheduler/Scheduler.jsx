@@ -7,13 +7,14 @@ import { ContentPanel } from '../../Components';
 import {
   DAYS,
   addWeeks,
-  calculateScheduleReview,
   computeDayCards,
   computeWeekGrid,
   getCurrentWeekStartDate,
   getEligibleCandidates,
   getLiveCopyConflicts,
   getLocationSchedules,
+  getOtherLocationShiftCount,
+  getOtherLocationShiftCounts,
   getOpenDays,
   getPriorScheduledWeekStart,
   getRolesWithSignal,
@@ -24,7 +25,7 @@ import {
   getTeamRoles,
   getWeekChoices,
   getWeekDayDates,
-  normalizeOperatingHours,
+  getWeekTotals,
   useAppState,
 } from '../../state/AppState';
 import { AI_UNAVAILABLE, mapWithConcurrency, requestAiSchedule } from '../../state/aiAssist';
@@ -51,7 +52,12 @@ const RoleTab = ({ label, active, onClick, badge }) => (
     onClick={onClick}
   >
     {label}
-    {badge ? <span className="scheduler__role-tab-badge">{badge}</span> : null}
+    {badge ? (
+      <span className="scheduler__role-tab-badge">
+        {badge}
+        <span className="scheduler__visually-hidden">{` ${badge === 1 ? 'spot' : 'spots'} left`}</span>
+      </span>
+    ) : null}
   </button>
 );
 
@@ -65,7 +71,6 @@ const OVERVIEW_STATUS_LABEL = {
 const BLOCKED_LABEL = {
   unavailable: 'Not available',
   'double-booked': 'Already on another shift',
-  'at-cap': 'At weekly shift limit',
 };
 
 // Read-only week grid (§3). Days across the top; rows are either roles or,
@@ -136,18 +141,21 @@ const CandidatePanel = ({ candidates, onAssign, onClose, slotLabel }) => (
       <p className="scheduler__candidates-empty">No one on the team can take this shift.</p>
     ) : (
       <ul className="scheduler__candidate-list">
-        {candidates.map(({ employee, blockedReason, eligible, assignedThisWeek, cap }) => (
+        {candidates.map(({ employee, blockedReason, eligible, assignedThisWeek, cap, isSecondShift, limitWarning }) => (
           <li key={employee.id}>
             <button
               type="button"
-              className="scheduler__candidate"
+              className={`scheduler__candidate ${limitWarning ? 'is-over-limit' : ''}`.trim()}
               disabled={!eligible}
               onClick={() => onAssign(employee.id)}
               title={blockedReason ? BLOCKED_LABEL[blockedReason] : `Assign ${employee.name}`}
             >
-              <span className="scheduler__candidate-name">{employee.name}</span>
+              <span className="scheduler__candidate-name">
+                {employee.name}
+                {eligible && isSecondShift && <span className="scheduler__candidate-tag">Second shift</span>}
+              </span>
               <span className="scheduler__candidate-meta">
-                {eligible ? `${assignedThisWeek}/${cap} shifts` : BLOCKED_LABEL[blockedReason]}
+                {!eligible ? BLOCKED_LABEL[blockedReason] : limitWarning ?? `${assignedThisWeek} of ${cap} shifts this week`}
               </span>
             </button>
           </li>
@@ -557,7 +565,6 @@ export const Scheduler = () => {
   const openDays = getOpenDays(settings);
   const shiftTypes = getShiftTypes(settings);
   const teamRoles = getTeamRoles(settings, employees);
-  const operatingHours = normalizeOperatingHours(settings.operatingHours);
   const configuredWeekStart = settings.weekStartsOn;
   const hasWeekSettings = Boolean(configuredWeekStart);
   const hasWeekRange = Boolean(schedule.startDate && schedule.endDate && schedule.weekLabel);
@@ -702,23 +709,10 @@ export const Scheduler = () => {
     dispatch({ type: 'MARK_CALLED_OUT', payload: { employeeId, role, day: selectedDay, shift } });
   };
 
-  const roleStats = Object.fromEntries(teamRoles.map((role) => [
-    role,
-    calculateScheduleReview({
-      assignments: schedule.assignments[role] ?? {},
-      allAssignments: schedule.assignments,
-      requirements: schedule.roleRequirements[role] ?? {},
-      employees,
-      selectedRole: role,
-      shiftTypes,
-      operatingHours,
-    }),
-  ]));
-
-  const totals = Object.values(roleStats).reduce((acc, stats) => ({
-    required: acc.required + stats.metrics.requiredSlots,
-    open: acc.open + stats.metrics.openSlots,
-  }), { required: 0, open: 0 });
+  // One set of numbers for the week, shared with Home and History.
+  const weekTotals = getWeekTotals(state, schedule.startDate);
+  const spotsForRole = (role) => weekTotals.byRole[role]?.spots ?? 0;
+  const totals = { required: weekTotals.needed, filled: weekTotals.filled, open: weekTotals.spots };
 
   const rolesWithSignal = getRolesWithSignal(state, teamRoles);
   const demandSet = totals.required > 0;
@@ -769,6 +763,7 @@ export const Scheduler = () => {
         role: addingFor.role,
         day: selectedDay,
         shift: addingFor.shift,
+        otherLocationCounts: getOtherLocationShiftCounts(state),
       })
     : [];
 
@@ -840,7 +835,8 @@ export const Scheduler = () => {
       employees: roleEmployees.map((employee) => ({
         id: employee.id,
         name: employee.name,
-        shifts_per_week: employee.shiftsPerWeek,
+        // What's left of their weekly limit after shifts at other locations.
+        shifts_per_week: Math.max(0, (Number(employee.shiftsPerWeek) || 0) - getOtherLocationShiftCount(state, employee.id)),
         availability: Object.fromEntries(
           Object.entries(employee.availability ?? {}).map(([day, shiftIds]) => [day, namesFor(shiftIds)]),
         ),
@@ -977,7 +973,7 @@ export const Scheduler = () => {
       role,
       filterActive
         ? role === activeRoleFilter
-        : roleStats[role].metrics.openSlots === 0,
+        : spotsForRole(role) === 0,
     ]));
 
     setPublishSheet(selections);
@@ -1008,7 +1004,7 @@ export const Scheduler = () => {
 
   const statusLabel = schedule.status === 'published' ? 'Published' : 'Draft';
   const filledSummary = demandSet
-    ? `${totals.required - totals.open} of ${totals.required} shifts filled${totals.open > 0 ? ` — ${totals.open} open` : ''}`
+    ? `${totals.filled} of ${totals.required} shifts filled${totals.open > 0 ? ` · ${totals.open} ${totals.open === 1 ? 'spot' : 'spots'} left` : ''}`
     : 'No coverage targets set';
 
   return (
@@ -1144,7 +1140,7 @@ export const Scheduler = () => {
                   label={role}
                   active={activeRoleFilter === role}
                   onClick={() => handleSelectRole(role)}
-                  badge={roleStats[role].metrics.openSlots > 0 ? roleStats[role].metrics.openSlots : null}
+                  badge={spotsForRole(role) > 0 ? spotsForRole(role) : null}
                 />
               ))}
             </div>
@@ -1290,14 +1286,14 @@ export const Scheduler = () => {
           <div className="scheduler__modal scheduler__publish-sheet">
             <h2 id="publish-sheet-title">Publish this week?</h2>
             <p>
-              {`${totals.required - totals.open} of ${totals.required} shifts filled. `}
+              {`${totals.filled} of ${totals.required} shifts filled. `}
               {totals.open === 0
                 ? 'Every shift has someone assigned.'
-                : `${totals.open} ${totals.open === 1 ? "shift won't" : "shifts won't"} have anyone assigned if published now.`}
+                : `${totals.open} ${totals.open === 1 ? 'spot' : 'spots'} will be empty if you publish now.`}
             </p>
             <ul className="scheduler__publish-roles">
               {rolesWithSignal.map((role) => {
-                const open = roleStats[role].metrics.openSlots;
+                const open = spotsForRole(role);
 
                 return (
                   <li key={role}>
@@ -1309,7 +1305,7 @@ export const Scheduler = () => {
                       />
                       <span className="scheduler__publish-role-name">{role}</span>
                       <span className={`scheduler__publish-role-status ${open === 0 ? 'is-complete' : ''}`.trim()}>
-                        {open === 0 ? 'Complete' : `${open} open`}
+                        {open === 0 ? 'Complete' : `${open} ${open === 1 ? 'spot' : 'spots'}`}
                       </span>
                     </label>
                   </li>
