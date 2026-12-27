@@ -1,0 +1,51 @@
+@use "../../Assets/tokens" as t;
+
+.ss-week-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: t.space(2);
+  min-width: 0;
+
+  &__arrow {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: t.$tap-target;
+    height: t.$tap-target;
+    border: 1px solid t.color("border");
+    border-radius: t.radius("md");
+    background: t.color("card");
+    color: t.color("text");
+    font-size: 1rem;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: t.color("page");
+    }
+
+    &:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+  }
+
+  &__copy {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    text-align: center;
+  }
+
+  &__label {
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: t.color("text");
+  }
+
+  &__status {
+    font-size: 0.85rem;
+    color: t.color("text-muted");
+  }
+}

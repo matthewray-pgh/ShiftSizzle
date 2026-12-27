@@ -1,28 +1,36 @@
-$primary-color: #0f172a;
-$secondary-color: #3b82f6;
+// Older variable names used by the page stylesheets. Every value now comes
+// from tokens.scss, the one shared set; new code should use tokens directly.
+@use "./tokens" as t;
+
+$primary-color: t.color("navy");
+$secondary-color: t.color("info");
 $tertiary-color: #fed7aa;
-$off-primary-color: #1e293b;
+$off-primary-color: t.color("navy-2");
 
-$hover-color: #e85a24;
+$hover-color: t.color("orange-strong");
 
-$primary-background: #f8fafc;
-$secondary-background: #e2e8f0;
+$primary-background: t.color("page");
+$secondary-background: t.color("track");
 $primary-background-offset: #111827;
 
-$primary: #ff6b35;
-$secondary: #e85a24;
+$primary: t.color("orange");
+$secondary: t.color("orange-strong");
+$primary-on-dark: t.color("orange-on-dark");
 
-$background: #f8fafc;
-$card: #ffffff;
-$surface-secondary: #fff7f2;
-$border: #cbd5e1;
+$background: t.color("page");
+$card: t.color("card");
+$surface-secondary: t.color("orange-tint");
+$border: t.color("border-strong");
 
-$text: #0f172a;
-$text-secondary: #475569;
-$text-on-dark: #f8fafc;
+$text: t.color("text");
+$text-secondary: t.color("text-muted");
+$text-on-dark: t.color("text-on-dark");
 $text-on-dark-secondary: rgba(248, 250, 252, 0.72);
 
-$success: #22c55e;
-$warning: #f59e0b;
-$danger: #ef4444;
-$info: #3b82f6;
+$success: t.color("success-bright");
+$warning: t.color("warning");
+$danger: t.color("danger-bright");
+$info: t.color("info");
+
+$font-family: t.$font-family;
+$tap-target: t.$tap-target;

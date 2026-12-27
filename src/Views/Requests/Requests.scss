@@ -1,0 +1,32 @@
+@use "../../Assets/tokens" as t;
+
+.requests {
+  max-width: 640px;
+
+  &__empty {
+    display: grid;
+    justify-items: center;
+    gap: t.space(2);
+    padding: t.space(6) t.space(2);
+    text-align: center;
+  }
+
+  &__empty-icon {
+    font-size: 1.6rem;
+    color: t.color("text-subtle");
+  }
+
+  &__empty-title {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: t.color("text");
+  }
+
+  &__empty-copy {
+    margin: 0;
+    max-width: 36ch;
+    color: t.color("text-muted");
+    line-height: 1.5;
+  }
+}

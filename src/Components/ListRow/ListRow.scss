@@ -1,0 +1,75 @@
+@use "../../Assets/tokens" as t;
+
+.ss-list-row {
+  display: flex;
+  align-items: center;
+  gap: t.space(3);
+  width: 100%;
+  min-height: 64px;
+  padding: t.space(3) t.space(4);
+  border: none;
+  background: t.color("card");
+  color: t.color("text");
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+
+  & + & {
+    border-top: 1px solid t.color("border");
+  }
+
+  &.is-interactive {
+    cursor: pointer;
+
+    &:hover {
+      background: t.color("page");
+    }
+
+    &:focus-visible {
+      outline-offset: -3px;
+    }
+  }
+
+  &__text {
+    display: grid;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  &__label {
+    font-weight: 700;
+    font-size: 1rem;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+
+  &__detail {
+    color: t.color("text-muted");
+    font-size: 0.9rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+
+  &__status {
+    flex: 0 0 auto;
+    font-weight: 600;
+    font-size: 0.9rem;
+
+    &.is-neutral { color: t.color("text-muted"); }
+    &.is-accent,
+    &.is-warning { color: t.color("orange"); }
+    &.is-success { color: t.color("success"); }
+    &.is-danger { color: t.color("danger"); }
+  }
+
+  &__action {
+    flex: 0 0 auto;
+  }
+
+  &__chevron {
+    flex: 0 0 auto;
+    color: t.color("text-muted");
+    font-size: 0.9rem;
+  }
+}

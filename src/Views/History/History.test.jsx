@@ -126,7 +126,7 @@ describe('History view', () => {
   it('lists saved weeks newest to oldest with a rolled-up status', async () => {
     await renderHistoryWithTwoSavedWeeks();
 
-    expect(screen.getByRole('heading', { name: 'Schedules' })).toBeInTheDocument();
+    expect(screen.getByText(/newest first/)).toBeInTheDocument();
     const items = screen.getAllByRole('listitem');
 
     expect(items).toHaveLength(2);
@@ -150,7 +150,7 @@ describe('History view', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/schedule/build?weekStart=2026-06-01');
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to all schedules' }));
-    expect(screen.getByRole('heading', { name: 'Schedules' })).toBeInTheDocument();
+    expect(screen.getByText(/newest first/)).toBeInTheDocument();
   });
 
   it('filters the list by status', async () => {

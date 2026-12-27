@@ -661,7 +661,6 @@ export const Team = () => {
       <div className="team__control-panel">
         <div className="team__control-header">
           <div className="team__control-copy">
-            <h2>Team roster</h2>
             <p>Search, filter, and manage your team below.</p>
           </div>
           {hasEmployees && canManageTeam && (

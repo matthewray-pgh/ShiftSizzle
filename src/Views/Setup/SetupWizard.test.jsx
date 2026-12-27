@@ -281,7 +281,7 @@ describe('SetupWizard', () => {
     expect(mockRequestAiSetup).toHaveBeenCalledOnce();
     expect(screen.getByText('Bakery open Tue–Sun, early mornings.')).toBeInTheDocument();
     // The week start the description stated is what the Hours step shows.
-    expect(screen.getByRole('button', { name: 'Tue' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Tue' })).toHaveAttribute('aria-pressed', 'true'));
   });
 
   it('falls back to the template list when AI setup is not deployed', async () => {

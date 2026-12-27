@@ -5,3 +5,5 @@ export { Team } from './Team';
 export { Settings } from './Settings';
 export { Account } from './Account';
 export { SetupWizard } from './Setup/SetupWizard';
+export { More } from './More/More';
+export { Requests } from './Requests/Requests';

@@ -26,7 +26,7 @@ describe('Settings view', () => {
   it('renders the settings page', async () => {
     await renderView(Settings);
 
-    expect(screen.getByText('Workspace settings')).toBeInTheDocument();
+    expect(screen.getByText('Defaults for staffing, roles, and hours.')).toBeInTheDocument();
     expect(screen.getByText('Workspace Details')).toBeInTheDocument();
     expect(screen.getByText('Shift Types')).toBeInTheDocument();
     expect(screen.getByText('Team Roles')).toBeInTheDocument();
