@@ -85,21 +85,29 @@ export const createShiftId = () => {
 };
 
 // Cleans a shift list: drops entries with no id or no name, and repeats of
-// an id or a name (the first one wins). An empty list becomes the defaults,
-// so a location always has at least one shift.
+// an id (the first one wins). A shift taken out of setup stays in the list
+// with `removed: true`, keeping its id, name and times, so past weeks still
+// show its name and adding it back by name reuses its id. Shifts in use come
+// first, in their order, then removed ones. Names are unique among shifts in
+// use, and among removed ones; a removed shift may share a name with one in
+// use (one was renamed to the other's old name). With no shift in use the
+// list falls back to the defaults, so a location always has at least one.
 export const normalizeShiftDefs = (shiftDefs = []) => {
   const seenIds = new Set();
-  const seenNames = new Set();
-  const normalized = (Array.isArray(shiftDefs) ? shiftDefs : []).flatMap((def) => {
+  const activeNames = new Set();
+  const removedNames = new Set();
+  const cleaned = (Array.isArray(shiftDefs) ? shiftDefs : []).flatMap((def) => {
     const id = typeof def?.id === "string" ? def.id.trim() : "";
     const name = `${def?.name ?? ""}`.trim();
+    const removed = def?.removed === true;
+    const names = removed ? removedNames : activeNames;
 
-    if (!id || !name || seenIds.has(id) || seenNames.has(name)) {
+    if (!id || !name || seenIds.has(id) || names.has(name)) {
       return [];
     }
 
     seenIds.add(id);
-    seenNames.add(name);
+    names.add(name);
 
     const byDay = Object.fromEntries(
       DAYS
@@ -113,13 +121,32 @@ export const normalizeShiftDefs = (shiftDefs = []) => {
       start: cleanShiftTime(def.start),
       end: cleanShiftTime(def.end),
       ...(Object.keys(byDay).length ? { byDay } : {}),
+      ...(removed ? { removed: true } : {}),
     }];
   });
+  const active = cleaned.filter((def) => !def.removed);
+  const removed = cleaned.filter((def) => def.removed);
 
-  return normalized.length ? normalized : DEFAULT_SHIFT_DEFS.map((def) => ({ ...def }));
+  if (active.length) {
+    return [...active, ...removed];
+  }
+
+  const defaults = DEFAULT_SHIFT_DEFS.map((def) => ({ ...def }));
+  const defaultIds = new Set(defaults.map((def) => def.id));
+
+  return [...defaults, ...removed.filter((def) => !defaultIds.has(def.id))];
 };
 
-export const getShiftDefs = (settings = {}) => normalizeShiftDefs(settings.shiftDefs);
+// The shifts in use, in display order: what setup, Settings, the builder,
+// the fill panel, new weeks, auto-fill and the AI work with.
+export const getActiveShiftDefs = (shiftDefs = []) => normalizeShiftDefs(shiftDefs).filter((def) => !def.removed);
+
+export const getShiftDefs = (settings = {}) => getActiveShiftDefs(settings.shiftDefs);
+
+// Every shift the location has had, removed ones included: for showing the
+// saved name of a shift in a past week, and for keeping availability so it
+// links up again if the shift is added back.
+export const getAllShiftDefs = (settings = {}) => normalizeShiftDefs(settings.shiftDefs);
 
 // A location's "usual shifts per person per week": a whole number from 1 to
 // 7, 5 when unset. Setup uses it to estimate how many people are needed and
@@ -138,10 +165,15 @@ export const getUsualShiftsPerWeek = (settings = {}) => normalizeUsualShiftsPerW
 // The ids of the current location's shifts, in display order.
 export const getShiftTypes = (settings = {}) => getShiftDefs(settings).map((def) => def.id);
 
-export const getShiftName = (settings = {}, shiftId = "") =>
-  getShiftDefs(settings).find((def) => def.id === shiftId)?.name ?? "Removed shift";
+// Availability keeps removed shifts too, so it links up again when one is
+// added back. Nothing schedules a removed shift, so it is never used.
+const getAvailabilityShiftIds = (settings = {}) => getAllShiftDefs(settings).map((def) => def.id);
 
-// The most shifts a location can have (setup and Settings both cap at this).
+export const getShiftName = (settings = {}, shiftId = "") =>
+  getAllShiftDefs(settings).find((def) => def.id === shiftId)?.name ?? "Removed shift";
+
+// The most shifts a location can have in use (setup caps at this). Removed
+// shifts don't count.
 export const MAX_SHIFTS = 5;
 
 // True while a location still has exactly the starting Open, Mid and Close
@@ -149,6 +181,7 @@ export const MAX_SHIFTS = 5;
 // removed a shift yet. Times don't matter.
 const hasUntouchedDefaultShifts = (shiftDefs) => {
   const defs = normalizeShiftDefs(shiftDefs);
+  // (A removed shift means something was changed: `defs` is then longer.)
 
   return defs.length === DEFAULT_SHIFT_DEFS.length
     && defs.every((def, index) => def.id === DEFAULT_SHIFT_DEFS[index].id && def.name === DEFAULT_SHIFT_DEFS[index].name);
@@ -173,7 +206,10 @@ export const getOrgShiftDefs = (state = {}) => [
 //      create_location gives a new location), so renaming them during setup
 //      keeps the ids the database started with;
 //   5. a new id.
-// An id is never used twice in one list.
+// An id is never used twice in one list. A removed shift (`removed: true`)
+// counts for rule 2, so adding one back by name reuses its id and clears the
+// flag. Every shift at this location that isn't in `entries` is kept,
+// marked removed, after the entries.
 export const buildShiftDefs = (entries = [], existingDefs = [], orgDefs = []) => {
   const byName = (defs) => {
     const map = new Map();
@@ -184,7 +220,10 @@ export const buildShiftDefs = (entries = [], existingDefs = [], orgDefs = []) =>
     });
     return map;
   };
-  const localIdByName = byName(normalizeShiftDefs(existingDefs));
+  const existing = normalizeShiftDefs(existingDefs);
+  // In-use shifts come first in `existing`, so a name shared by an in-use
+  // and a removed shift maps to the in-use one.
+  const localIdByName = byName(existing);
   const orgIdByName = byName(orgDefs);
   const keepDefaultIds = hasUntouchedDefaultShifts(existingDefs);
   const used = new Set();
@@ -194,22 +233,28 @@ export const buildShiftDefs = (entries = [], existingDefs = [], orgDefs = []) =>
     return id;
   };
 
-  return normalizeShiftDefs(entries.map((entry, index) => {
-    const name = `${entry?.name ?? ""}`.trim();
-    const id = take(typeof entry?.id === "string" ? entry.id.trim() : "")
+  const built = entries.map((entry, index) => {
+    const { removed: _removed, ...rest } = entry ?? {};
+    const name = `${rest.name ?? ""}`.trim();
+    const id = take(typeof rest.id === "string" ? rest.id.trim() : "")
       ?? take(localIdByName.get(name))
       ?? take(orgIdByName.get(name))
       ?? (keepDefaultIds ? take(DEFAULT_SHIFT_IDS[index]) : null)
       ?? take(createShiftId());
 
-    return { ...entry, name, id };
-  }));
+    return { ...rest, name, id };
+  });
+  const leftOver = existing
+    .filter((def) => !used.has(def.id))
+    .map((def) => ({ ...def, removed: true }));
+
+  return normalizeShiftDefs([...built, ...leftOver]);
 };
 
 // The time range for one shift, optionally on a specific day: a day's own
 // time wins per field, otherwise the usual time, otherwise empty.
 export const getShiftTime = (settings = {}, shiftId = "", day = "") => {
-  const def = getShiftDefs(settings).find((entry) => entry.id === shiftId);
+  const def = getAllShiftDefs(settings).find((entry) => entry.id === shiftId);
   const override = day ? def?.byDay?.[day] : null;
 
   return {
@@ -289,7 +334,7 @@ const DEFAULT_LOCATION_ID = 'default-location';
 // (businessName, publishNotifications) plus the current location's fields.
 const normalizeLocation = (location = {}) => {
   const shiftDefs = normalizeShiftDefs(location.shiftDefs);
-  const shiftTypes = shiftDefs.map((def) => def.id);
+  const shiftTypes = shiftDefs.filter((def) => !def.removed).map((def) => def.id);
   const teamRolesConfigured = getUniqueValues(location.teamRoles ?? []);
   const teamRoles = teamRolesConfigured.length ? teamRolesConfigured : [...DEFAULT_TEAM_ROLES];
 
@@ -936,11 +981,49 @@ const upsertScheduleRecord = (schedules = [], nextRecord) => {
   ));
 };
 
+// The builder only shows shifts in use, so re-saving a week that has ended
+// would drop what it saved for a shift removed since. This puts those
+// entries back from the saved record, so the past week keeps them.
+const keepRemovedShiftsFromPastRecord = (existingRecord, requirements, assignments, shiftTypes) => {
+  const isRemoved = (shiftId) => !shiftTypes.includes(shiftId);
+  const keptRequirements = { ...requirements };
+
+  Object.entries(existingRecord.requirements ?? {}).forEach(([day, byShift]) => {
+    const removedEntries = Object.entries(byShift ?? {}).filter(([shiftId]) => isRemoved(shiftId));
+
+    if (removedEntries.length) {
+      keptRequirements[day] = { ...(keptRequirements[day] ?? {}), ...Object.fromEntries(removedEntries) };
+    }
+  });
+
+  const keptAssignments = { ...assignments };
+
+  Object.entries(existingRecord.assignments ?? {}).forEach(([employeeId, days]) => {
+    Object.entries(days ?? {}).forEach(([day, shiftIds]) => {
+      const removedIds = (shiftIds ?? []).filter(isRemoved);
+
+      if (removedIds.length) {
+        const current = keptAssignments[employeeId]?.[day] ?? [];
+        keptAssignments[employeeId] = {
+          ...(keptAssignments[employeeId] ?? {}),
+          [day]: [...current, ...removedIds.filter((shiftId) => !current.includes(shiftId))],
+        };
+      }
+    });
+  });
+
+  return { requirements: keptRequirements, assignments: keptAssignments };
+};
+
 const buildScheduleRecordFromLiveSchedule = (schedule, role, employees, settings, status, timestamp, existingRecord = null, locationId = null) => {
   const shiftTypes = getShiftTypes(settings);
   const operatingHours = normalizeOperatingHours(settings.operatingHours);
-  const requirements = schedule.roleRequirements?.[role] ?? {};
-  const roleAssignments = schedule.assignments?.[role] ?? {};
+  const liveRequirements = schedule.roleRequirements?.[role] ?? {};
+  const liveAssignments = schedule.assignments?.[role] ?? {};
+  const weekHasEnded = Boolean(schedule.endDate) && schedule.endDate < formatISODate(new Date());
+  const { requirements, assignments: roleAssignments } = existingRecord && weekHasEnded
+    ? keepRemovedShiftsFromPastRecord(existingRecord, liveRequirements, liveAssignments, shiftTypes)
+    : { requirements: liveRequirements, assignments: liveAssignments };
   const review = calculateScheduleReview({
     assignments: roleAssignments,
     allAssignments: schedule.assignments,
@@ -1354,6 +1437,11 @@ export const getEligibleCandidates = ({ schedule = {}, employees = [], settings 
   const operatingHours = normalizeOperatingHours(settings.operatingHours);
   const allAssignments = schedule.assignments ?? {};
   const bucket = allAssignments[role] ?? {};
+
+  // Nobody is offered for a shift taken out of setup.
+  if (getAllShiftDefs(settings).some((def) => def.id === shift && def.removed)) {
+    return [];
+  }
 
   return employees
     .filter(
@@ -1827,7 +1915,7 @@ const normalizeSettings = (settings = {}, schedule = {}) => {
 
   const explicitTeamRoles = getUniqueValues(settings.teamRoles ?? []);
   const shiftDefs = normalizeShiftDefs(normalizedSettings.shiftDefs);
-  const resolvedShiftTypes = shiftDefs.map((def) => def.id);
+  const resolvedShiftTypes = shiftDefs.filter((def) => !def.removed).map((def) => def.id);
   const resolvedTeamRoles = explicitTeamRoles.length
     ? explicitTeamRoles
     : legacyTeamRoles(settings.additionalTeamRoles ?? []);
@@ -1899,7 +1987,7 @@ export const appStateReducer = (state, action) => {
       const existingEmployee = state.employees.find((currentEmployee) => currentEmployee.id === action.payload.id);
       const employee = {
         ...action.payload,
-        availability: normalizeAvailability(action.payload.availability ?? createAvailability(shiftTypes), shiftTypes),
+        availability: normalizeAvailability(action.payload.availability ?? createAvailability(shiftTypes), getAvailabilityShiftIds(state.settings)),
         status: action.payload.status ?? "active",
         // New hires default to the location currently in view; editing an
         // existing employee keeps their home location unless the payload
@@ -1944,7 +2032,7 @@ export const appStateReducer = (state, action) => {
           status: employee.status ?? "active",
           locationId: employee.locationId ?? state.currentLocationId,
           sharedLocationIds: employee.sharedLocationIds ?? [],
-        }, shiftTypes);
+        }, getAvailabilityShiftIds(state.settings));
         const existingEmployeeIndex = nextEmployees.findIndex((currentEmployee) => currentEmployee.id === normalizedEmployee.id);
 
         if (existingEmployeeIndex === -1) {
@@ -1968,7 +2056,7 @@ export const appStateReducer = (state, action) => {
       });
       const shiftTypes = getShiftTypes(settings);
       const operatingHours = normalizeOperatingHours(settings.operatingHours);
-      const employees = state.employees.map((employee) => normalizeEmployee(employee, shiftTypes));
+      const employees = state.employees.map((employee) => normalizeEmployee(employee, getAvailabilityShiftIds(settings)));
       const teamRoles = getTeamRoles(settings, employees);
       const weekRange = buildWeekRange(state.schedule.startDate, settings.weekStartsOn);
       // A changed coverage template re-seeds this week's requirements for any
@@ -2195,8 +2283,10 @@ export const appStateReducer = (state, action) => {
         const isDoubleBookedElsewhere = Object.entries(allAssignments).some(
           ([otherRole, bucket]) => otherRole !== role && (bucket[employeeId]?.[day] ?? []).includes(shift)
         );
+        // Nor a shift taken out of setup (taking someone off one is fine).
+        const isRemovedShift = !getShiftTypes(state.settings).includes(shift);
 
-        if (!isAvailable || isDoubleBookedElsewhere) {
+        if (!isAvailable || isDoubleBookedElsewhere || isRemovedShift) {
           return state;
         }
       }
@@ -2714,7 +2804,7 @@ export const appStateReducer = (state, action) => {
           locationId: employee.locationId || currentLocationId,
           sharedLocationIds: employee.sharedLocationIds ?? [],
         },
-        shiftTypes,
+        getAvailabilityShiftIds(settings),
       ));
       const scheduleRecords = (schedules ?? []).map((record) => ({
         ...record,
@@ -2751,7 +2841,7 @@ export const appStateReducer = (state, action) => {
         const existing = state.employees.find((employee) => employee.id === row.id);
         const merged = normalizeEmployee(
           { ...existing, ...row, availability: existing?.availability, sharedLocationIds: existing?.sharedLocationIds },
-          shiftTypes,
+          getAvailabilityShiftIds(state.settings),
         );
         const employees = existing
           ? state.employees.map((employee) => (employee.id === row.id ? merged : employee))
@@ -2803,7 +2893,7 @@ export const appStateReducer = (state, action) => {
       if (table === "employee_availability") {
         const employees = state.employees.map((employee) =>
           employee.id === row.employeeId
-            ? { ...employee, availability: normalizeAvailability(row.availability, shiftTypes) }
+            ? { ...employee, availability: normalizeAvailability(row.availability, getAvailabilityShiftIds(state.settings)) }
             : employee
         );
 

@@ -206,6 +206,37 @@ describe('SetupWizard: Shifts step', () => {
     expect(defs[2].end).toBe('');
   });
 
+  it('hides removed shifts, leaves them out of the limit of 5, and gives one its id back when named again', async () => {
+    const removed = [
+      { id: 'sh_brunch', name: 'Brunch', start: '10:00', end: '', removed: true },
+      { id: 'sh_late', name: 'Late', start: '22:00', end: '', removed: true },
+      { id: 'sh_prep', name: 'Prep', start: '', end: '', removed: true },
+    ];
+    await renderWizard({ ...SET_UP, settings: { ...SET_UP.settings, shiftDefs: [...SET_UP.settings.shiftDefs, ...removed] } }, '/setup?step=shifts');
+    await heading('Name your shifts');
+
+    // Only Breakfast and Dinner are listed; three more fit before the limit.
+    expect(screen.getByLabelText('Name of shift 1')).toHaveValue('Breakfast');
+    expect(screen.getByLabelText('Name of shift 2')).toHaveValue('Dinner');
+    expect(screen.queryByLabelText('Name of shift 3')).not.toBeInTheDocument();
+    click('+ Add a shift');
+    click('+ Add a shift');
+    click('+ Add a shift');
+    expect(screen.getByText('You can have up to 5 shifts.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Name of shift 3'), { target: { value: 'Late' } });
+    fireEvent.change(screen.getByLabelText('Name of shift 4'), { target: { value: 'Four' } });
+    fireEvent.change(screen.getByLabelText('Name of shift 5'), { target: { value: 'Five' } });
+    click('Remove Dinner');
+
+    await toTeam();
+    const defs = latest.settings.shiftDefs;
+    const inUse = defs.filter((def) => !def.removed);
+    expect(inUse.map((def) => def.name)).toEqual(['Breakfast', 'Late', 'Four', 'Five']);
+    // "Late" was removed before: it gets sh_late back.
+    expect(inUse[1].id).toBe('sh_late');
+    expect(defs.filter((def) => def.removed).map((def) => def.id).sort()).toEqual(['sh_brunch', 'sh_close', 'sh_prep']);
+  });
+
   it('blocks blank and duplicate names', async () => {
     await renderWizard(SET_UP, '/setup?step=shifts');
     await heading('Name your shifts');
@@ -431,7 +462,9 @@ describe('SetupWizard: running it again', () => {
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Replace it' }));
 
     await heading('When are you open?');
-    expect(latest.settings.shiftDefs.map((def) => def.name)).toEqual(['Opening', 'Midday', 'Closing']);
+    expect(latest.settings.shiftDefs.filter((def) => !def.removed).map((def) => def.name)).toEqual(['Opening', 'Midday', 'Closing']);
+    // The shifts it replaced are kept, marked removed, so past weeks keep their names.
+    expect(latest.settings.shiftDefs.filter((def) => def.removed).map((def) => def.name)).toEqual(['Breakfast', 'Dinner']);
     expect(latest.employees.map((employee) => employee.name)).toEqual(['Maria Lopez']);
   });
 });

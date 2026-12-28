@@ -196,9 +196,9 @@ export const buildTemplateRoleCoverage = (coverage = {}, operatingHours = {}) =>
   );
 
 // { role: { "<shift name>": n } } -> { role: { "<shift id>": n } }, dropping
-// names that aren't in `shiftDefs`.
+// names that aren't in `shiftDefs`. Removed shifts are never used.
 export const coverageByShiftId = (coverage = {}, shiftDefs = []) => {
-  const idByName = new Map(shiftDefs.map((shiftDef) => [shiftDef.name, shiftDef.id]));
+  const idByName = new Map(shiftDefs.filter((shiftDef) => !shiftDef.removed).map((shiftDef) => [shiftDef.name, shiftDef.id]));
 
   return Object.fromEntries(
     Object.entries(coverage).map(([role, byName]) => [

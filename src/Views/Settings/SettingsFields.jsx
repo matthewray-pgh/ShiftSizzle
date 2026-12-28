@@ -6,6 +6,10 @@ import { createShiftId, DAYS, getShiftTypes, getWeekDays } from '../../state/App
 const emptyCoverageRow = (shiftTypes) => Object.fromEntries(shiftTypes.map((shift) => [shift, 0]));
 const WEEKEND = ['Saturday', 'Sunday'];
 
+// The shifts in use. A removed shift stays in the list, marked
+// `removed: true`, so past weeks keep its name; it isn't shown here.
+const activeShifts = (shiftDefs = []) => shiftDefs.filter((shiftDef) => !shiftDef.removed);
+
 // Why a shift's name can't be saved as typed, or '' if it can.
 const shiftNameError = (shiftDefs, shiftDef) => {
   const name = shiftDef.name.trim();
@@ -14,7 +18,7 @@ const shiftNameError = (shiftDefs, shiftDef) => {
     return 'Give this shift a name.';
   }
 
-  return shiftDefs.some((other) => other.id !== shiftDef.id && other.name.trim() === name)
+  return activeShifts(shiftDefs).some((other) => other.id !== shiftDef.id && other.name.trim() === name)
     ? 'Another shift already has this name.'
     : '';
 };
@@ -63,7 +67,7 @@ export const useSettingsForm = (state) => {
 
   const workspaceDirty = ['businessName', 'locationName'].some((field) => form[field] !== state.settings[field]);
   const shiftsDirty = JSON.stringify(form.shiftDefs) !== JSON.stringify(state.settings.shiftDefs);
-  const shiftNamesValid = (form.shiftDefs ?? []).every((shiftDef) => !shiftNameError(form.shiftDefs, shiftDef));
+  const shiftNamesValid = activeShifts(form.shiftDefs).every((shiftDef) => !shiftNameError(form.shiftDefs, shiftDef));
   const rolesDirty = JSON.stringify(form.teamRoles) !== JSON.stringify(state.settings.teamRoles);
   const coverageDirty = JSON.stringify(form.roleCoverage ?? {}) !== JSON.stringify(state.settings.roleCoverage ?? {});
   const schedulingDirty = form.weekStartsOn !== state.settings.weekStartsOn;
@@ -84,23 +88,42 @@ export const useSettingsForm = (state) => {
   const updateShiftDef = (shiftId, update) =>
     updateShiftDefs((shiftDefs) => shiftDefs.map((shiftDef) => (shiftDef.id === shiftId ? update(shiftDef) : shiftDef)));
 
+  // Adding back a shift that was removed, by its name, reuses its id and
+  // clears the flag, so past weeks and availability link up again. It moves
+  // to the end, as a new shift would.
   const addShiftType = () => {
     const name = newShiftType.trim();
 
-    if (!name || (form.shiftDefs ?? []).some((shiftDef) => shiftDef.name.trim() === name)) {
+    if (!name || activeShifts(form.shiftDefs).some((shiftDef) => shiftDef.name.trim() === name)) {
       return;
     }
 
-    updateShiftDefs((shiftDefs) => [...shiftDefs, { id: createShiftId(), name, start: '', end: '' }]);
+    updateShiftDefs((shiftDefs) => {
+      const previous = shiftDefs.find((shiftDef) => shiftDef.removed && shiftDef.name.trim() === name);
+
+      if (!previous) {
+        return [...shiftDefs, { id: createShiftId(), name, start: '', end: '' }];
+      }
+
+      const { removed: _removed, ...restored } = previous;
+
+      return [...shiftDefs.filter((shiftDef) => shiftDef.id !== previous.id), restored];
+    });
     setNewShiftType('');
   };
 
+  // A saved shift is marked removed rather than dropped; one added since
+  // the last save is just dropped.
   const removeShiftType = (shiftId) => {
-    if ((form.shiftDefs ?? []).length <= 1) {
+    if (activeShifts(form.shiftDefs).length <= 1) {
       return;
     }
 
-    updateShiftDefs((shiftDefs) => shiftDefs.filter((shiftDef) => shiftDef.id !== shiftId));
+    const saved = (state.settings.shiftDefs ?? []).some((shiftDef) => shiftDef.id === shiftId);
+
+    updateShiftDefs((shiftDefs) => (saved
+      ? shiftDefs.map((shiftDef) => (shiftDef.id === shiftId ? { ...shiftDef, removed: true } : shiftDef))
+      : shiftDefs.filter((shiftDef) => shiftDef.id !== shiftId)));
   };
 
   // Renaming keeps the id, so every schedule, past ones included, shows the
@@ -260,7 +283,7 @@ export const WorkspaceDetailsFields = ({ f }) => (
 export const ShiftTypesFields = ({ f }) => (
   <>
     <div className="settings__shift-list">
-      {(f.form.shiftDefs ?? []).map((shiftDef) => {
+      {activeShifts(f.form.shiftDefs).map((shiftDef) => {
         const label = shiftDef.name.trim() || 'this';
         const nameError = shiftNameError(f.form.shiftDefs, shiftDef);
 
@@ -279,7 +302,7 @@ export const ShiftTypesFields = ({ f }) => (
                 type="button"
                 className="settings__shift-remove"
                 onClick={() => f.removeShiftType(shiftDef.id)}
-                disabled={f.form.shiftDefs.length <= 1}
+                disabled={activeShifts(f.form.shiftDefs).length <= 1}
                 aria-label={`Remove ${label} shift type`}
               >
                 <i className="fas fa-xmark" aria-hidden="true" />

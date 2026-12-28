@@ -10,6 +10,8 @@ import {
   getCurrentWeekStartDate,
   getLocationEmployees,
   getOrgShiftDefs,
+  getActiveShiftDefs,
+  getAllShiftDefs,
   getShiftDefs,
   getTeamRoles,
   getUsualShiftsPerWeek,
@@ -313,7 +315,7 @@ const BusinessStep = ({ state, settings, dispatch, headingRef, registerSave, goT
       apply(candidate);
       return;
     }
-    const kept = new Set(candidate.payload.shiftDefs.map((def) => def.name));
+    const kept = new Set(getActiveShiftDefs(candidate.payload.shiftDefs).map((def) => def.name));
     const removed = getShiftDefs(settings).map((def) => def.name).filter((shiftName) => !kept.has(shiftName));
     setPending({ ...candidate, removed });
   };
@@ -633,6 +635,8 @@ const ShiftsStep = ({ state, settings, dispatch, headingRef, registerSave, goTo 
 
   const save = () => {
     if (!valid) return false;
+    // Shifts left out are kept, marked removed (see buildShiftDefs); the
+    // first rows.length entries are the rows, in order.
     const shiftDefs = buildShiftDefs(
       rows.map((row) => ({ id: row.id, name: row.name.trim(), start: row.start ?? '', end: row.end ?? '', ...(row.byDay ? { byDay: row.byDay } : {}) })),
       settings.shiftDefs,
@@ -640,7 +644,7 @@ const ShiftsStep = ({ state, settings, dispatch, headingRef, registerSave, goTo 
     );
     const roleCoverage = Object.fromEntries(roles.map((role) => [role, Object.fromEntries(DAYS.map((day) => [
       day,
-      Object.fromEntries(shiftDefs.map((def, index) => {
+      Object.fromEntries(shiftDefs.slice(0, rows.length).map((def, index) => {
         const row = rows[index];
         const value = row.changed || !row.varies
           ? (settings.operatingHours?.[day]?.isOpen ? row.counts[role] ?? 0 : 0)
@@ -649,7 +653,7 @@ const ShiftsStep = ({ state, settings, dispatch, headingRef, registerSave, goTo 
       })),
     ]))]));
     const payload = {};
-    if (!sameJson(shiftDefs, getShiftDefs(settings))) payload.shiftDefs = shiftDefs;
+    if (!sameJson(shiftDefs, getAllShiftDefs(settings))) payload.shiftDefs = shiftDefs;
     if (!sameJson(roleCoverage, Object.fromEntries(roles.map((role) => [role, Object.fromEntries(DAYS.map((day) => [day, Object.fromEntries(getShiftDefs(settings).map((def) => [def.id, Number(settings.roleCoverage?.[role]?.[day]?.[def.id]) || 0]))]))])))) {
       payload.roleCoverage = roleCoverage;
     }
