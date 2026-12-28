@@ -81,7 +81,8 @@ export const Settings = () => {
     const payload = copySettings && currentLocation
       ? {
           name,
-          shiftDefs: currentLocation.shiftDefs,
+          // A new location has no past weeks, so removed shifts stay behind.
+          shiftDefs: currentLocation.shiftDefs.filter((shiftDef) => !shiftDef.removed),
           teamRoles: currentLocation.teamRoles,
           roleCoverage: currentLocation.roleCoverage,
           weekStartsOn: currentLocation.weekStartsOn,

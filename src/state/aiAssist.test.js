@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { DAYS } from './AppState';
+import { DAYS, getActiveShiftDefs } from './AppState';
 import { AI_UNAVAILABLE, aiSetupToSettingsPayload, mapWithConcurrency, requestAiSchedule, requestAiSetup, requestTunedCoverage } from './aiAssist';
 
 const SAMPLE_SETUP = {
@@ -30,7 +30,9 @@ describe('aiSetupToSettingsPayload', () => {
     const payload = aiSetupToSettingsPayload(SAMPLE_SETUP);
     const [open, , bad] = payload.shiftDefs;
 
-    expect(payload.shiftDefs.map((def) => def.name)).toEqual(['Open', 'Close', 'Bad']);
+    expect(getActiveShiftDefs(payload.shiftDefs).map((def) => def.name)).toEqual(['Open', 'Close', 'Bad']);
+    // The starting Mid it replaced is kept, marked removed.
+    expect(payload.shiftDefs.filter((def) => def.removed).map((def) => def.name)).toEqual(['Mid']);
     expect(open).toEqual({ id: open.id, name: 'Open', start: '07:00', end: '12:00' });
     expect(bad).toEqual({ id: bad.id, name: 'Bad', start: '', end: '' });
     expect(payload.teamRoles).toEqual(['Barista', 'Shift Lead']);

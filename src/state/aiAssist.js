@@ -165,7 +165,7 @@ export const requestAiSetup = async (supabase, description, currentSettings = {}
 // headcounts. Returns `{ ok, coverageByRole: { [role]: { [shiftId]: n } },
 // summary }` or `{ error }` (AI_UNAVAILABLE when the function isn't there).
 export const requestTunedCoverage = async (supabase, { templateLabel, roles, shiftDefs = [], note, currentSettings = {} }) => {
-  const shiftNames = shiftDefs.map((shiftDef) => shiftDef.name);
+  const shiftNames = shiftDefs.filter((shiftDef) => !shiftDef.removed).map((shiftDef) => shiftDef.name);
   const description = [
     `${templateLabel}.`,
     `Keep exactly these roles: ${roles.join(", ")}.`,
@@ -211,7 +211,8 @@ export const requestAiSchedule = async (supabase, requestBody, { shiftDefs = [] 
     return { error };
   }
 
-  const idByName = new Map(shiftDefs.map((shiftDef) => [shiftDef.name, shiftDef.id]));
+  // Only shifts in use: a removed shift is never scheduled.
+  const idByName = new Map(shiftDefs.filter((shiftDef) => !shiftDef.removed).map((shiftDef) => [shiftDef.name, shiftDef.id]));
   const draft = data.draft ?? {};
   const assignments = (draft.assignments ?? [])
     .filter((entry) => entry && entry.employee_id && entry.day && idByName.has(entry.shift))

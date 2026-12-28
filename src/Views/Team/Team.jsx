@@ -96,10 +96,12 @@ const validateForm = (form) => ({
   email: validateField('email', form.email),
 });
 
-const getAvailabilityDayFlags = (availability = {}, days = DAYS) => days.map((day) => ({
+// Only shifts in use count: availability also keeps removed shifts, so it
+// links up again if one is added back.
+const getAvailabilityDayFlags = (availability = {}, days = DAYS, shiftTypes = []) => days.map((day) => ({
   day,
   short: day.slice(0, 2),
-  shifts: availability[day] ?? [],
+  shifts: (availability[day] ?? []).filter((shift) => shiftTypes.includes(shift)),
 }));
 
   const formatShiftsPerWeek = (shiftsPerWeek = 0) => `${shiftsPerWeek} ${shiftsPerWeek === 1 ? 'shift' : 'shifts'}/week`;
@@ -433,7 +435,7 @@ export const Team = () => {
     all: employees.length,
   };
   const selectedAvailabilityCount = DAYS.reduce(
-    (total, day) => total + (form.availability[day]?.length ?? 0),
+    (total, day) => total + (form.availability[day] ?? []).filter((shift) => shiftTypes.includes(shift)).length,
     0,
   );
   const showRosterEmptyState = !hasEmployees;
@@ -634,7 +636,7 @@ export const Team = () => {
   );
 
   const renderAvailabilityStrip = (availability, idPrefix) => {
-    const days = getAvailabilityDayFlags(availability, openDays);
+    const days = getAvailabilityDayFlags(availability, openDays, shiftTypes);
     const availableDays = days.filter((d) => d.shifts.length > 0);
     const summaryLabel = availableDays.length
       ? `Available ${availableDays.map((d) => d.day).join(', ')}`

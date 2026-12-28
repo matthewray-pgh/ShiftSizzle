@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { DAYS, DEFAULT_SHIFT_DEFS, normalizeShiftDefs } from './AppState';
+import { DAYS, DEFAULT_SHIFT_DEFS, getActiveShiftDefs, normalizeShiftDefs } from './AppState';
 import {
   SETUP_TEMPLATES,
   addPerson,
@@ -137,7 +137,12 @@ describe('setupTemplates', () => {
     const first = settingsFromTemplate('pizza-delivery', { currentSettings: { shiftDefs: [{ id: 'sh_brunch', name: 'Brunch' }] } });
     const second = settingsFromTemplate('pizza-delivery', { currentSettings: fresh, orgShiftDefs: first.shiftDefs });
 
-    expect(second.shiftDefs.map((def) => def.id)).toEqual(first.shiftDefs.map((def) => def.id));
+    const activeIds = (defs) => getActiveShiftDefs(defs).map((def) => def.id);
+
+    expect(activeIds(second.shiftDefs)).toEqual(activeIds(first.shiftDefs));
+    // Each location keeps its own replaced shifts, marked removed.
+    expect(first.shiftDefs.filter((def) => def.removed).map((def) => def.id)).toEqual(['sh_brunch']);
+    expect(second.shiftDefs.filter((def) => def.removed).map((def) => def.id)).toEqual(['sh_open', 'sh_mid', 'sh_close']);
   });
 });
 
